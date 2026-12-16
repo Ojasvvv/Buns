@@ -1,0 +1,272 @@
+import React, { lazy, Suspense, memo, useMemo, useState, useRef, useEffect } from 'react'
+import Markdown from 'react-markdown'
+import gfm from 'remark-gfm'
+import math from 'remark-math'
+import { parser, graphs, withSimulation } from './protocol.mjs'
+import { Code, Console, Diff, Tree } from './code'
+import { Timeline, Trace, Memory, Quiz, Example } from './lessons'
+import { host, Table, Guard, Fallback, Attachment, Media, Button } from './widgets'
+import { ChevronRight, Link, Lightbulb, TriangleAlert } from 'lucide-react'
+const Diagram = lazy(() => import('./diagram')),
+  Chart = lazy(() => import('./chart')),
+  Formula = lazy(() => import('./math'))
+const plugins = [gfm, math]
+const md = {
+  pre: ({ children }) => <>{children}</>,
+  code: ({ className, children, node }) => {
+    const v = String(children)
+    if (className?.includes('math-'))
+      return (
+        <Suspense fallback={<code>{v}</code>}>
+          <Formula tex={v.trim()} inline={className.includes('inline')} />
+        </Suspense>
+      )
+    return className || v.endsWith('\n') ? (
+      <Code files={[{ name: '', language: className?.replace('language-', ''), source: v.trimEnd() }]} />
+    ) : (
+      <code>{children}</code>
+    )
+  },
+  table: ({ node, ...props }) => (
+    <div className="scroll table" tabIndex="0">
+      <table {...props} />
+    </div>
+  ),
+  img: ({ alt }) => <em>{alt || 'External image omitted'}</em>,
+  a: ({ href, children }) =>
+    /^https?:\/\/[^\s]+$/i.test(href) ? (
+      <a href={href} rel="noreferrer">
+        {children}
+      </a>
+    ) : (
+      <span>{children}</span>
+    ),
+}
+function Prose({ text }) {
+  const src = text
+    .replace(/^ *\$\$(.+?)\$\$ *$/gm, (_, s) => '$$\n' + s + '\n$$')
+    .replace(/\\\[([\s\S]{1,6000}?)\\\]/g, (_, s) => '\n$$\n' + s + '\n$$\n')
+    .replace(/\\\((.+?)\\\)/g, (_, s) => '$' + s + '$')
+  if (src.length > 60000) return <pre>{text}</pre>
+  if (src.split('\n').some((x) => x.split('|').length > 82 || /^(?:>\s*){25}/.test(x)))
+    return <pre>{text}</pre>
+  return (
+    <Markdown skipHtml remarkPlugins={plugins} components={md}>
+      {src}
+    </Markdown>
+  )
+}
+function Callout({ tone = 'note', text }) {
+  const Icon = ['warning', 'mistake'].includes(tone) ? TriangleAlert : Lightbulb
+  return (
+    <aside className={'callout ' + tone}>
+      <strong>
+        <Icon size={17} /> {tone}
+      </strong>
+      <Prose text={text} />
+    </aside>
+  )
+}
+function Derivation({ steps }) {
+  return (
+    <ol className="derivation">
+      {steps.map((s, i) => (
+        <li key={i}>
+          <Formula tex={s.tex} number={i + 1} />
+          <Prose text={s.why} />
+        </li>
+      ))}
+    </ol>
+  )
+}
+const registry = {
+  text: Prose,
+  paragraph: Prose,
+  heading: ({ text, level = 2 }) => React.createElement('h' + level, {}, text),
+  code: Code,
+  code_diff: Diff,
+  terminal_output: Console,
+  file_tree: Tree,
+  chart: Chart,
+  math: Formula,
+  equation_derivation: Derivation,
+  ...Object.fromEntries(graphs.map((type) => [type, Diagram])),
+  algorithm_trace: Trace,
+  memory_visualization: Memory,
+  interactive_example: Example,
+  quiz: Quiz,
+  timeline: Timeline,
+  table: Table,
+  image: Attachment,
+  image_annotation: Attachment,
+  callout: Callout,
+  comparison: ({ items }) => (
+    <div className="compare">
+      {items.map((x, i) => (
+        <div key={i}>
+          <strong>{x.label}</strong>
+          <Prose text={x.text} />
+        </div>
+      ))}
+    </div>
+  ),
+  step_by_step: ({ steps }) => (
+    <ol className="steps">
+      {steps.map((x, i) => (
+        <li key={i}>
+          <strong>{x.label}</strong>
+          <Prose text={x.text} />
+        </li>
+      ))}
+    </ol>
+  ),
+  expandable_section: ({ body, title }) => (
+    <details>
+      <summary>{title || 'More detail'}</summary>
+      <Prose text={body} />
+    </details>
+  ),
+  markdown: Prose,
+  plain: ({ text }) => <pre>{text}</pre>,
+  pending: () => (
+    <p className="pending" role="status">
+      Preparing interactive block…
+    </p>
+  ),
+  fallback: Fallback,
+}
+const Render = memo(function Render({ b }) {
+  const Component = registry[b.type] || Fallback
+  return (
+    <Guard data={b}>
+      <Suspense fallback={<p className="pending">Typesetting…</p>}>
+        {b.title && !graphs.includes(b.type) && b.type !== 'expandable_section' && <h4>{b.title}</h4>}
+        <Component {...b} />
+      </Suspense>
+    </Guard>
+  )
+})
+const fragments = new WeakMap()
+function sectionize(blocks) {
+  const groups = [{ id: 'intro', items: [] }]
+  for (const b of blocks) {
+    const m = b.type === 'markdown' && /^(#{1,5}) +([^\n]+)/.exec(b.text)
+    if (m || b.type === 'heading') {
+      const label = m ? m[2].replace(/[*_`]/g, '') : b.text
+      groups.push({ label, level: m ? m[1].length : b.level || 2, id: 'part-' + b.key, items: [] })
+      if (m && b.text.slice(m[0].length).trim()) {
+        if (!fragments.has(b)) fragments.set(b, { ...b, text: b.text.slice(m[0].length) })
+        groups.at(-1).items.push(fragments.get(b))
+      }
+    } else groups.at(-1).items.push(b)
+  }
+  return groups
+}
+const empty = []
+export function Answer({ row, live, identity }) {
+  const [copied, mark] = useState('')
+  const parse = useMemo(() => parser(), [identity])
+  const sections = useMemo(() => sectionize(withSimulation(parse(row.a, live),row.q,live)), [parse, row.a, row.q, live])
+  const [fold, set] = useState({}),
+    [active, select] = useState('intro'),
+    root = useRef()
+  const long = sections.length > 3 && row.a.length > 900
+  function jump(key) {
+    set((f) => ({ ...f, [key]: false }))
+    history.replaceState(null, '', '#' + identity + '-' + key)
+    requestAnimationFrame(() => document.getElementById(key)?.scrollIntoView({ block: 'start' }))
+  }
+  useEffect(() => {
+    const hash = location.hash
+    if (hash.startsWith('#' + identity + '-')) jump(hash.slice(identity.length + 2))
+    const viewport = root.current.closest('main')
+    function scroll() {
+      if (!root.current) return
+      const top = viewport.getBoundingClientRect().top + 60
+      let last = 'intro'
+      for (const sec of root.current.querySelectorAll('section'))
+        if (sec.getBoundingClientRect().top <= top) last = sec.id
+      select(last)
+    }
+    viewport.addEventListener('scroll', scroll, { passive: true })
+    return () => viewport.removeEventListener('scroll', scroll)
+  }, [identity])
+  const outline = (
+    <nav aria-label="Answer sections">
+      {sections.slice(1).map((s) => (
+        <button
+          key={s.id}
+          style={{ paddingLeft: s.level > 2 ? 20 : 10 }}
+          aria-current={s.id === active ? 'location' : undefined}
+          onClick={() => jump(s.id)}
+        >
+          {s.label}
+        </button>
+      ))}
+    </nav>
+  )
+  return (
+    <Media.Provider value={row.images || empty}>
+      <div ref={root} className="answer">
+        {long && (
+          <>
+            <aside className="rail">
+              <strong>In this answer</strong>
+              {outline}
+            </aside>
+            <details className="mobile">
+              <summary>In this answer</summary>
+              {outline}
+            </details>
+          </>
+        )}
+        {sections.map((s) => (
+          <section key={s.id} id={s.id}>
+            {s.label && (
+              <div className="heading">
+                <Button
+                  name={fold[s.id] ? 'Expand section' : 'Collapse section'}
+                  icon={ChevronRight}
+                  aria-expanded={!fold[s.id]}
+                  onClick={() => set({ ...fold, [s.id]: !fold[s.id] })}
+                />
+                {React.createElement(
+                  'h' + s.level,
+                  {},
+                  <Markdown
+                    skipHtml
+                    components={{ ...md, p: ({ children }) => <>{children}</> }}
+                    remarkPlugins={plugins}
+                  >
+                    {s.label}
+                  </Markdown>,
+                )}
+                <Button
+                  name="Copy KRunner link"
+                  icon={Link}
+                  onClick={async () => {
+                    jump(s.id)
+                    try {
+                      await host('copy', '?? ' + identity + '-' + s.id)
+                      mark(s.id)
+                      setTimeout(() => mark(''), 1800)
+                    } catch {
+                      mark('')
+                    }
+                  }}
+                >
+                  {copied === s.id ? 'Copied' : ''}
+                </Button>
+              </div>
+            )}
+            <div hidden={!!fold[s.id]}>
+              {s.items.map((b) => (
+                <Render key={b.key} b={b} />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </Media.Provider>
+  )
+}

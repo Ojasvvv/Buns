@@ -1,0 +1,16 @@
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.env
+.env.*
+*.log
+miso/Bun.jpeg
+miso/Overview.original
+miso/imports/
+miso/overview/
+miso-session.json
+bun-media/
+reader/tests/*.png
+!reader/tests/code0.png
+!reader/tests/code1.png
