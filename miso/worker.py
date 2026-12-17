@@ -159,27 +159,52 @@ def lookup_kind(messages, live_tools=()):
     return "none"
 
 
-def settle_segments(previous, streamed, final):
+def visible_result(text, request_images=None):
+    public = formatting["PublicText"]()
+    answer = public.feed(text)
+    if request_images:
+        request_images(public)
+    return answer or public.finish()
+
+
+def is_prefix(full, part):
+    if full.startswith(part):
+        return True
+    if "\n" not in full or "\n" not in part:
+        return False
+    # A settled prefix can use CRLF or collapse blank lines. Compare only,
+    # preserving the original indentation and paragraph breaks for display.
+    return re.sub(r"[\r\n]+", "\n", full).startswith(re.sub(r"[\r\n]+", "\n", part))
+
+
+def settle_segments(previous, streamed, final, request_images=None):
     """Hermes can return the whole answer, the last few segments, or a prefix."""
     segments = [*previous, *([streamed] if streamed else [])]
     if not segments:
         return final
     complete = "\n\n".join(segments)
-    if not final or complete.startswith(final) or complete.endswith(final):
+    if not final or is_prefix(complete, final) or complete.endswith(final):
         return complete
-    if final.startswith(complete):
+    if not previous:
         return final
-    # Match only on segment boundaries. Keep the rendered pre-tool paragraphs
-    # once, even when the gateway repeats several of them in its last event.
-    offset = 0
-    for segment in previous:
-        if final.startswith(segment + "\n\n") or final == segment:
-            tail = complete[offset:]
-            return complete if tail.startswith(final) else complete[:offset] + final
-        offset += len(segment) + 2
-    if streamed and (streamed.startswith(final) or streamed.endswith(final)):
+    # A combined completion can repeat any suffix of the pre-tool segments.
+    # Strip envelopes only after a known boundary, never from ordinary prose.
+    keep = len(previous)
+    for i, segment in enumerate(previous):
+        head = segment.rstrip("\r\n")
+        if final == head:
+            return complete
+        if head and final.startswith(head) and final.startswith(("\n", "\r"), len(head)):
+            keep = i + 1
+            final = visible_result(final[len(head):], request_images)
+            if not final:
+                return complete
+        elif keep < len(previous):
+            break
+    tail = "\n\n".join(segments[keep:])
+    if is_prefix(tail, final) or tail.endswith(final):
         return complete
-    return "\n\n".join([*previous, final])
+    return "\n\n".join([*previous[:keep], final])
 
 
 class Sink:
@@ -230,14 +255,13 @@ class Sink:
             publish(status="Continuing reply" if self.previous else "Preparing reply")
 
     def emit_result(self, data, session_id, exit_code):
-        public = formatting["PublicText"]()
-        answer = public.feed(
-            data.get("final_response") or data.get("error") or ""
+        answer = visible_result(
+            data.get("final_response") or data.get("error") or "",
+            None if exit_code else self.request_images,
         )
         if not exit_code:
-            self.request_images(public)
             answer = settle_segments(
-                self.previous, "".join(self.current) or self.public.finish(), answer or public.finish()
+                self.previous, "".join(self.current) or self.public.finish(), answer, self.request_images
             )
         self.final = dict(answer=answer, sid=session_id, code=exit_code)
         return exit_code

@@ -25,17 +25,18 @@ class PublicText:
             # A gallery request is metadata only at the start of a segment.
             # Wait for split delimiters without buffering ordinary answers.
             marker = "[[images:"
-            if self.image_query is None:
-                if marker.startswith(start.lower()):
+            if marker.startswith(start.lower()):
+                return ""
+            if start.lower().startswith(marker):
+                query, end, rest = start[len(marker):].partition("]]")
+                if end and "\n" not in query:
+                    # Repeated markers are still metadata. Only fetch the
+                    # first nonempty topic, even across split tokens.
+                    self.image_query = self.image_query or query.strip()
+                    self.prefix = rest
+                    continue
+                if "\n" not in query and len(query) <= 120:
                     return ""
-                if start.lower().startswith(marker):
-                    query, end, rest = start[len(marker):].partition("]]")
-                    if end and "\n" not in query:
-                        self.image_query = query.strip()
-                        self.prefix = rest
-                        continue
-                    if "\n" not in query and len(query) <= 120:
-                        return ""
             for tag in ("analysis", "think", "thinking", "reasoning"):
                 opener = "<" + tag + ">"
                 if opener.startswith(start.lower()) and len(start) < len(opener):

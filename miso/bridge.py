@@ -135,6 +135,16 @@ def gallery_answer(row):
     return "No images were available for this request."
 
 
+def interrupted_answer(partial, detail):
+    """Hermes may repeat its last visible paragraph with the failure notice."""
+    if not partial or detail.startswith(partial):
+        return detail
+    before, boundary, last = partial.rpartition("\n\n")
+    if last and (detail == last or detail.startswith(last + "\n")):
+        return before + boundary + detail
+    return partial + "\n\n" + detail
+
+
 class Bridge(dbus.service.Object):
     save_failed = False
 
@@ -643,6 +653,7 @@ class Bridge(dbus.service.Object):
         result = None
         question = ""
         requested_images = False
+        submitted = False
         self.forced_stop = False
         next_checkpoint = 0
         try:
@@ -650,7 +661,6 @@ class Bridge(dbus.service.Object):
             while True:
                 with self.lock:
                     if self.cancel:
-                        s["pid"] = req.get("pid", "")
                         return
                     left = math.ceil(until - time.monotonic())
                     if left <= 0:
@@ -667,10 +677,15 @@ class Bridge(dbus.service.Object):
                 cancelled = self.cancel
             if cancelled:
                 p.terminate()
-                p.wait()
+                try:
+                    p.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
                 return
             p.stdin.write(json.dumps(req) + "\n")
             p.stdin.close()
+            submitted = True
             self.prepare_worker()
             for line in p.stdout:
                 try:
@@ -715,6 +730,10 @@ class Bridge(dbus.service.Object):
         finally:
             with self.lock:
                 self.proc = None
+                # A failed launch or Stop before submission leaves the
+                # original question waiting in Hermes.
+                if not submitted:
+                    s["pid"] = req.get("pid", "")
                 result = result or dict(
                     code=1,
                     answer="Gateway disconnected. Check Hermes before repeating this task.",
@@ -761,8 +780,8 @@ class Bridge(dbus.service.Object):
                     "too large" in row["a"].lower() or "413" in row["a"]
                 ):
                     s["rotate"] = True
-                if (row.get("error") or question) and partial and not row["a"].startswith(partial):
-                    row["a"] = partial + "\n\n" + row["a"]
+                if row.get("error") or question:
+                    row["a"] = interrupted_answer(partial, row["a"])
                 s.update(status="", busy=False)
                 self.notify_change()
                 self.save()

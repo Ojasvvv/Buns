@@ -123,6 +123,51 @@ assert model_turn(["["], "[")[-1] == "["
 assert model_turn(["<think>hidden</think>["], "<think>hidden</think>[")[-1] == "["
 print("Partial settlements across multiple tools and literal bracket replies passed")
 
+# Some gateway completions concatenate earlier segments with a different
+# number of newlines. Metadata only belongs at the head of a real segment.
+assert replay("Checking.", "Here is the result.", "Checking.\nHere is the result.") == (
+    "Checking.\n\nHere is the result."
+)
+assert replay("Checking.\n", "Here.", "Checking.\n\nHere.").count("Checking.") == 1
+assert replay("First", "Second paragraph.", "First\r\nSecond") == "First\n\nSecond paragraph."
+assert replay("First", "Second", "First\nSecond (verified)") == "First\n\nSecond (verified)"
+assert replay("First", "Second", "First\n\n<think>private</think>Second") == "First\n\nSecond"
+assert replay("First", "Second", "First\n\n[[images:Earth]]\nSecond") == "First\n\nSecond"
+for raw in ("[[images:Earth]][[images:Mars]]Answer.",
+            "[[images:Earth]]\n<think>hidden</think>\n[[images:Earth]]\nAnswer."):
+    for parts in ([raw], list(raw)):
+        assert model_turn(parts, raw) == (["Earth"], "Answer.", "Answer.")
+assert model_turn(["One.\n\nThe full answer."], "One.\nThe full")[-1] == "One.\n\nThe full answer."
+assert model_turn(["Not checked."], "Checked.")[-1] == "Checked."
+example = "Here is the syntax.\n\n[[images:Example]]"
+assert model_turn(list(example), example) == ([], example, example)
+with patch.object(worker, "publish"):
+    sink = worker.Sink()
+    for piece in ("First", "Middle", "Last"):
+        sink.on_text_delta(piece)
+        if piece != "Last":
+            sink.on_tool_progress("tool.started", "test")
+    sink.emit_result({"final_response": "Middle\nLast."}, "fixture", 0)
+    assert sink.final["answer"] == "First\n\nMiddle\n\nLast."
+print("Whitespace changes, tool metadata and repeated gallery requests passed")
+
+def verify_completions():
+    for count in range(1, 7):
+        earlier = [f"Step {n}." for n in range(count)]
+        last = "The final answer."
+        full = "\n\n".join(earlier + [last])
+        for joiner in ("\n", "\n\n", "\r\n", "\n\n\n"):
+            for start in range(count + 1):
+                for end in (last, last[:8], "<analysis>internal</analysis>" + last):
+                    final = joiner.join(earlier[start:] + [end])
+                    assert worker.settle_segments(earlier, last, worker.visible_result(final)) == full
+                correction = joiner.join(earlier[start:] + ["Revised answer."])
+                assert worker.settle_segments(earlier, last, correction) == full.replace(last, "Revised answer.")
+
+
+verify_completions()
+print("432 partial, combined, corrected and filtered settlements passed")
+
 sources = [{"url": "https://example.org/source"}]
 for explanation in (
     "Offline readers cannot browse the web. They can still display saved pages.",

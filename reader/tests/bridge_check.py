@@ -1,6 +1,7 @@
 """Exercise real bridge state transitions with isolated state and no gateway."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -97,6 +98,16 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
     assert instance.state["turns"][-1]["a"] == "Partial"
     assert instance.state["turns"][-1]["error"]
 
+    for result, expected in (
+        ("Partial answer.", "Checking.\n\nPartial answer."),
+        ("Partial answer.\n\nTool failed.", "Checking.\n\nPartial answer.\n\nTool failed."),
+        ("Tool failed.", "Checking.\n\nPartial answer.\n\nTool failed."),
+    ):
+        request(instance, "askRich", text="Example", images=[])
+        simulate(instance, [{"delta": "Checking.\n\nPartial answer."}, {"code": 1, "answer": result}])
+        saved = bridge.load_state(bridge.FILE)["turns"][-1]
+        assert saved["error"] and saved["a"] == expected, saved["a"]
+
     # Clarifications belong to the session in which Hermes requested them.
     instance.state.update(sid="existing", pid="question-id", rotate=True)
     public = json.loads(instance.chat_state(""))
@@ -109,6 +120,22 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
     follow = thread.call_args.kwargs["args"][0]
     assert follow["sid"] == "existing" and follow["pid"] == "question-id"
     assert not follow["carry"]
+    # Stop while starting the worker, before any answer reached Hermes.
+    stalled = Mock()
+    stalled.wait.side_effect = [subprocess.TimeoutExpired("fixture", 1), 0]
+
+    def cancelled_worker():
+        instance.cancel = True
+        return stalled
+
+    instance.spare = None
+    with patch.object(instance, "start_worker", cancelled_worker):
+        instance.run(follow)
+    stalled.kill.assert_called_once()
+    stalled.stdin.write.assert_not_called()
+    assert instance.state["pid"] == "question-id"
+    assert bridge.load_state(bridge.FILE)["pid"] == "question-id"
+    request(instance, "askRich", text="The first option", images=[])
     simulate(instance, [{"code": 0, "answer": "Thanks"}])
 
     # Inspect the actual session file while the worker still owns the turn.

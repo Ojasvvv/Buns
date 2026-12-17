@@ -78,6 +78,7 @@ class AnswerTransport(Transport):
         self.attachment_bytes = []
         self.optional_notice = False
         self.empty_history = False
+        self.completion = "Here is the answer."
 
     async def rpc(self, method, **kw):
         if method == "prompt.submit":
@@ -96,7 +97,7 @@ class AnswerTransport(Transport):
             self.event("tool.complete", dict(tool_name="web_search"))
             self.event("message.delta", dict(text="Here is the answer."))
             self.event("session.usage", dict(context_tokens=90, context_length=2048))
-            self.event("message.complete", dict(outcome="completed", text="Here is the answer."))
+            self.event("message.complete", dict(outcome="completed", text=self.completion))
             # Exercise events queued before the submission receipt.
             await asyncio.sleep(0)
             return {"admission_id": "original"}
@@ -208,6 +209,11 @@ async def replies(worker):
     result = await turn(worker, gateway, text="Plain question")
     assert result[-1]["code"] == 0
 
+    gateway = AnswerTransport()
+    gateway.completion = "Checking.\r\n<think>private</think>[[images:Ocean waves]]\nHere is the revised answer."
+    result = await turn(worker, gateway, text="Explain tides")
+    assert result[-1]["answer"] == "Checking.\n\nHere is the revised answer."
+    assert [msg["image_query"] for msg in result if "image_query" in msg] == ["Ocean waves"]
     print("Real event buffering, image staging, selection and optional metadata passed")
 
 
