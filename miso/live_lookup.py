@@ -13,26 +13,29 @@ TASK = re.compile(r"^(?:please )?(?:(?:tell me |give me )?(?:a |an )?(?:story|po
 FOLLOW = re.compile(r"^(?:(?:and|what about|how about) |(?:who|when|where|why|how|what) (?:was|is|did|does|are|were|old is|about) (?:he|she|they|his|her|their|it|that|the previous|the vice)\b|(?:search|check|try|verify|look it up)(?: again| online| it| please| now)?$|(?:sources?|really|are you sure|prove it|what about now)$)",re.I)
 def clean(q):
     return ' '.join(q.strip().strip('?! .').split())
-def eligible(q):
-    return bool(q and len(q)<=175 and not NO.search(q) and not LOCAL.search(q) and not TASK.search(q))
+def eligible(q, *, explicit=False):
+    if not q or len(q) > 175 or NO.search(q) or LOCAL.search(q):
+        return False
+    return not TASK.search(q) or bool(explicit and re.match(r"(?i)^what does\b", q))
 def intent(text,previous=''):
     """Only public, short, single-topic questions qualify for automatic lookup."""
     if '\n' in text or '`' in text:return ''
     q=clean(text)
-    if q.lower().startswith('/web '):q=q[5:].strip()
+    explicit = EXPLICIT.search(q)
+    if q.lower().startswith('/web '):
+        q = q[5:].strip()
     if re.search(r"(?i)\b(?:hello|hey|hi|how are you|good morning|good night|thank you|what day is it|what time is it|what is today.s date)\b",q) and not EXPLICIT.search(q):return ''
     if re.search(r"(?i)\b(?:do not|don't|dont|never|without|no|avoid)\b.{0,32}\b(?:search(?:ing)?|internet|online|brows(?:e|ing)|look(?:ing)? up|web|tools?)\b",q):return ''
-    if not eligible(q) or re.search(r'(?i)\b(?:i am|i live|i work|i have|myself|mine|we have|our|for me at|my|password|secret|account)\b|[;={}<>]|\b\w+_\w+\b',q):return ''
+    if not eligible(q, explicit=bool(explicit)) or re.search(r'(?i)\b(?:i am|i live|i work|i have|myself|mine|we have|our|for me at|my|password|secret|account)\b|[;={}<>]|\b\w+_\w+\b',q):return ''
     if re.fullmatch(r"(?i)(?:(?:please|can (?:u|you)|could (?:u|you)) )*(?:use google|web search|search(?: the web)?|check|verify|look)(?: for)?(?: it| that| this)?(?: up)?(?: again| now| please| online)?",q):
         return previous if eligible(previous) else ''
-    if re.search(r"(?i)\b(?:what does|how (?:does|do)|explain|define|meaning of|history of|write a|tell a|translate|change|switch)\b",q) and not re.search(r"(?i)\b(?:latest|recent|news|updates|search online|search the web)\b",q):
+    if not explicit and re.search(r"(?i)\b(?:what does|how (?:does|do)|explain|define|meaning of|history of|write a|tell a|translate|change|switch)\b",q) and not re.search(r"(?i)\b(?:latest|recent|news|updates|search online|search the web)\b",q):
         return ''
 
-    explicit=EXPLICIT.search(clean(text))
     role=OFFICE.search(q)
     if role and re.search(r"\b(?:powers? of|role of|duties|job of|what is a|what does|definition|who was|former|first ever|in (?:19|20)\d\d)\b",q,re.I) and not explicit:return ''
     if not explicit and re.search(r"\b(?:what is (?:the )?current (?:in|through|density|flow)|latest (?:message|reply)|current (?:chat|time|date|window|directory|model|session|song|track|conversation|tab|page)|weathering|news article about)\b",q,re.I):return ''
-    if previous and eligible(previous) and FOLLOW.search(q):
+    if not explicit and previous and eligible(previous) and FOLLOW.search(q):
         if re.fullmatch(r"(?i)try again|really|are you sure|prove it|sources?",q):return previous
         prevrole=OFFICE.search(previous)
         if prevrole and re.match(r'^(?:what about|how about|and) ',q,re.I):
@@ -48,7 +51,7 @@ def intent(text,previous=''):
     if explicit:
         q=clean(EXPLICIT.sub('',q))
         if not q:return previous if eligible(previous) else ''
-    if not eligible(q):return ''
+    if not eligible(q, explicit=bool(explicit)):return ''
     if role and not re.search(r'\b(?:current|currently|today|former|past|previous|\d{4})\b',q,re.I):
         q='current '+q
     return q

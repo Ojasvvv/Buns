@@ -128,7 +128,9 @@ function App() {
   useLayoutEffect(() => {
     if (!initialized.current && (systemTheme || notice)) {
       initialized.current = true
+      const composer = area.current
       requestAnimationFrame(() => requestAnimationFrame(async () => {
+        if (!composer?.isConnected || composer !== area.current) return
         try {
           const draft = await host('ready')
           if (draft.text !== undefined) edit(draft.text)
@@ -300,7 +302,9 @@ function App() {
       ))}
     </div>
   )
-  const ready = !lock && !busy && (text.trim() || files.length) && files.every((x) => x.id)
+  const ready = !lock && !busy && (
+    text.trim() === '/new' || ((text.trim() || files.length) && files.every((x) => x.id))
+  )
   async function action(op, payload = '', clear = false) {
     if (pending.current) return
     epoch.current++
@@ -453,7 +457,12 @@ function App() {
                     name="Retry as a new turn"
                     icon={RotateCcw}
                     disabled={busy || lock}
-                    onClick={() => action('askRich', { text: row.q, images: row.images || [] })}
+                    onClick={() => action('askRich', {
+                      text: row.q,
+                      images: row.images || [],
+                      selection: row.selection === true,
+                      screen: row.screen === true,
+                    })}
                   />
                 </div>
                 <div className="question" aria-label="Your message" dir="auto">

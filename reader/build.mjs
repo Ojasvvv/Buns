@@ -18,7 +18,8 @@ await build({
   assetNames: 'fonts/[name]-[hash]',
 })
 fs.copyFileSync('index.html', 'dist/index.html')
-fs.copyFileSync('../miso/Bun.jpeg', 'dist/Bun.jpeg')
+const avatar = fs.existsSync('../miso/Bun.jpeg') ? '../miso/Bun.jpeg' : '../miso/default-avatar.jpg'
+fs.copyFileSync(avatar, 'dist/Bun.jpeg')
 fs.writeFileSync(
   'dist/qwebchannel.js',
   execFileSync('/usr/bin/python3', [

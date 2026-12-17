@@ -24,7 +24,7 @@ def switching_to_cloudflare(state):
             and urlparse(model["base_url"]).hostname == "api.cloudflare.com"
             and state.get("model") != model["default"]
         )
-    except OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
         return False
 
 
@@ -34,7 +34,7 @@ def groq_limit(model):
     try:
         config = yaml.safe_load((profile / "config.yaml").read_text())["model"]
         return urlparse(config.get("base_url") or "").hostname == "api.groq.com"
-    except OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
         return False
 
 
@@ -77,6 +77,34 @@ def handoff(turns):
     )
 
 
+def load_state(path):
+    state = fresh()
+    if not path.exists():
+        return state
+    saved = json.loads(path.read_text())
+    state.update(saved)
+    turns = state["turns"]
+    if state.get("model") == "@cf/zai-org/glm-4.7-flash":
+        for turn in turns:
+            if turn.get("continued") and "reason" not in turn:
+                turn["reason"] = "provider"
+                break
+    for turn in turns:
+        if turn.get("imageStatus") == "loading":
+            if turn.get("a"):
+                turn["imageStatus"] = "unavailable"
+            else:
+                turn.pop("imageStatus")
+                turn["a"] = "Image search interrupted."
+    if state["busy"]:
+        state.update(busy=False, status="Disconnected")
+        if turns:
+            row = turns[-1]
+            notice = "Connection interrupted. Check Hermes before repeating this task."
+            row.update(error=True, a="\n\n".join(filter(None, (row.get("a"), notice))))
+    return state
+
+
 def gallery_answer(row):
     if row.get("gallery"):
         return "Related images"
@@ -107,23 +135,7 @@ class Bridge(dbus.service.Object):
         self.drafts = set()
         self.reported = None
         self.reported_answer = ""
-        self.state = fresh()
-        if FILE.exists():
-            self.state.update(json.loads(FILE.read_text()))
-            if self.state.get("model") == "@cf/zai-org/glm-4.7-flash":
-                for t in self.state["turns"]:
-                    if t.get("continued") and "reason" not in t:
-                        t["reason"] = "provider"
-                        break
-            for turn in self.state["turns"]:
-                if turn.get("imageStatus") == "loading":
-                    turn["imageStatus"] = "unavailable"
-            if self.state["busy"]:
-                self.state.update(busy=False, status="Disconnected")
-                self.state["turns"][-1].update(
-                    error=True,
-                    a="Connection interrupted. Check Hermes before repeating this task.",
-                )
+        self.state = load_state(FILE)
         super().__init__(
             dbus.service.BusName(NAME, bus=bus, do_not_queue=True), "/Miso"
         )
@@ -419,6 +431,10 @@ class Bridge(dbus.service.Object):
                 if data.get("op") not in ("ask", "state", "new"):
                     raise ValueError()
                 op, text = data["op"], data["text"]
+                if op != "state" and st["busy"]:
+                    return json.dumps({"notice": "Bun is still working. Try again shortly."})
+                if op == "ask" and len(text.strip()) > 12000:
+                    return json.dumps({"notice": "Please shorten this message to 12,000 characters."})
 
                 def display():
                     self.pending = time.monotonic() + 3
@@ -433,7 +449,7 @@ class Bridge(dbus.service.Object):
                     return False
 
                 GLib.timeout_add(280, display)
-                if op == "state" or st["busy"]:
+                if op == "state":
                     return '{"ok":true}'
             if op in ("pasteImage", "ingest", "image", "thumb", "export", "discard"):
                 return self.asset(op, text)
@@ -462,7 +478,6 @@ class Bridge(dbus.service.Object):
                     text = data["text"]
                     if not isinstance(text, str) or not text.strip():
                         raise ValueError()
-                    self.drafts.difference_update(images)
                     op = "ask"
                 except Exception:
                     return json.dumps(
@@ -471,7 +486,8 @@ class Bridge(dbus.service.Object):
             if op in ("ask", "new") and st["busy"]:
                 return json.dumps(
                     {
-                        "notice": "Still working. Your draft is saved below.",
+                        "notice": "Still working. Your draft is saved below." if op == "ask"
+                        else "Wait for this reply to finish before starting a new chat.",
                         "busy": True,
                     }
                 )
@@ -491,6 +507,7 @@ class Bridge(dbus.service.Object):
                     return json.dumps(
                         {"notice": "Please shorten this message to 12,000 characters."}
                     )
+                self.drafts.difference_update(images)
                 switch = switching_to_cloudflare(st)
                 if switch:
                     st.update(rotate=True, ready=0, pid="")
@@ -516,6 +533,8 @@ class Bridge(dbus.service.Object):
                         q=text,
                         id=uuid.uuid4().hex,
                         images=images,
+                        selection=selection,
+                        screen=screen,
                         a="",
                         continued=rotate,
                         reason="provider" if switch else "limit" if rotate else "",
@@ -584,8 +603,11 @@ class Bridge(dbus.service.Object):
                 p = self.start_worker()
             with self.lock:
                 self.proc = p
-                if self.cancel:
-                    p.terminate()
+                cancelled = self.cancel
+            if cancelled:
+                p.terminate()
+                p.wait()
+                return
             p.stdin.write(json.dumps(req) + "\n")
             p.stdin.close()
             self.prepare_worker()
@@ -628,6 +650,7 @@ class Bridge(dbus.service.Object):
                     code=1,
                     answer="Gateway disconnected. Check Hermes before repeating this task.",
                 )
+                result.setdefault("answer", "")
                 partial = row["a"]
                 if question:
                     row.update(a=question)
@@ -675,7 +698,7 @@ class Bridge(dbus.service.Object):
                             "-a",
                             "Bun",
                             "-i",
-                            str(ROOT / "Bun.jpeg"),
+                            str(ROOT / ("Bun.jpeg" if (ROOT / "Bun.jpeg").is_file() else "default-avatar.jpg")),
                             "Bun",
                             "Reply ready. Type ?? in KRunner to reopen.",
                         ]

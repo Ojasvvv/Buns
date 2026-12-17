@@ -7,11 +7,16 @@ ov=base/'overview'
 ov.mkdir(exist_ok=True)
 target=Path.home()/'.local/share/kwin/effects/desktopoverview/contents/ui/Overview.qml'
 if not (base/'Overview.original').exists():shutil.copy(target,base/'Overview.original')
+avatar = base / 'Bun.jpeg'
+if not avatar.is_file():
+    avatar = base / 'default-avatar.jpg'
 for d in (out,ov):
-    (d/'panel').mkdir(exist_ok=True)
-    for f in ('MisoPanel.qml','Bun.jpeg'):shutil.copy(base/f,d/'panel'/f)
+    (d/'panel').mkdir(parents=True, exist_ok=True)
+    shutil.copy(base/'MisoPanel.qml', d/'panel')
+    shutil.copy(avatar, d/'panel'/'Bun.jpeg')
 def patch(s,key,new):
-    assert s.count(key)==1,key
+    if s.count(key) != 1:
+        raise ValueError(f"Unexpected KDE template. Expected exactly one match for {key!r}")
     return s.replace(key,new)
 for hot,d in [(True,ov),(False,out)]:
     s=(src/'ResultsView.qml').read_text()

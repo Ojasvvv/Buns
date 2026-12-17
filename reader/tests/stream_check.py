@@ -105,3 +105,20 @@ assert model_turn(["Hello!"], "Hello!") == ([], "Hello!", "Hello!")
 print(
     "Model-selected image requests, split tokens, final-only and ordinary replies passed"
 )
+
+# A gateway can settle on a prefix spanning earlier tool calls.
+assert replay("First", "Second paragraph", "First\n\nSecond") == "First\n\nSecond paragraph"
+assert replay("First", "Second", "First") == "First\n\nSecond"
+assert replay("First", "Second", "First\n\nSecond (verified)") == "First\n\nSecond (verified)"
+assert replay("First", "Second", "Second (verified)") == "First\n\nSecond (verified)"
+with patch.object(worker, "publish"):
+    sink = worker.Sink()
+    for piece in ("First", "Middle"):
+        sink.on_text_delta(piece)
+        sink.on_tool_progress("tool.started", "lookup")
+    sink.on_text_delta("Last.")
+    sink.emit_result({"final_response": "Middle\n\nLast."}, "fixture", 0)
+    assert sink.final["answer"] == "First\n\nMiddle\n\nLast."
+assert model_turn(["["], "[")[-1] == "["
+assert model_turn(["<think>hidden</think>["], "<think>hidden</think>[")[-1] == "["
+print("Partial settlements across multiple tools and literal bracket replies passed")

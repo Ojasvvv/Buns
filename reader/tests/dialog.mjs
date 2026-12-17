@@ -14,6 +14,8 @@ try {
   assert.ok(await copy.evaluate(b => b.getBoundingClientRect().top >= document.querySelector('main').getBoundingClientRect().top - 1))
   await copy.click()
   assert.equal(await page.evaluate(() => copied), answer)
+  await page.locator('input[type=file]').setInputFiles({ name: 'bad.txt', mimeType: 'text/plain', buffer: Buffer.from('x') })
+  await page.locator('.tray .error').waitFor()
   await input.fill('/new')
   await input.press('Enter')
   await page.locator('.empty').waitFor()
@@ -29,4 +31,22 @@ try {
   console.log('Visible output copy and in-dialog /new passed')
 } finally {
   await browser.close()
+}
+
+for (const source of ['selection', 'screen']) {
+  const { browser, page, errors } = await browserPage([
+    { id: 'sample', q: 'Explain this', a: '## tide_times\n\nExample', [source]: true }
+  ])
+  try {
+    page.setDefaultTimeout(4000)
+    assert.equal(await page.locator('h2').innerText(), 'tide_times')
+    await page.getByRole('button', { name: 'Retry as a new turn' }).click()
+    await page.waitForFunction(() => data.busy)
+    assert.deepEqual(await page.evaluate(() => lastAsk), {
+      text: 'Explain this', images: [], screen: source === 'screen', selection: source === 'selection'
+    })
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
 }

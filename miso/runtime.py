@@ -1,5 +1,5 @@
 from pathlib import Path
-import sys,os,subprocess
+import sys,os
 repo=Path.home()/'.hermes/hermes-agent'
 profile=repo.parent/'profiles/daily'
 def command(script):

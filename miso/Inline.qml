@@ -43,7 +43,7 @@ WebEngineView {
             readonly property int session: view.presenting ? view.serial : 0
             function reveal(token, response){
                 if(!session || !token.startsWith(session+"/"))return
-                const draft=panel.draftPreview ? {text:panel.draftText, response:response} : {}
+                const draft=(panel.draftPreview || panel.draftText) ? {text:panel.draftText, response:response} : {}
                 result(token,JSON.stringify(draft))
                 view.loaded=true
                 panel.draftPreview=""
@@ -92,7 +92,7 @@ WebEngineView {
                             s.draftPreview=panel.draftPreview
                             s.draftText=panel.draftText
                         }
-                        if(panel.anchor)s.anchor=panel.anchor
+                        if(panel.anchor){s.anchor=panel.anchor;panel.anchor=""}
                         if(panel.problem){s.warning=panel.problem;panel.problem=""}
                         raw=JSON.stringify(s)
                     }

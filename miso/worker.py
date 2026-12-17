@@ -32,7 +32,7 @@ async def fetch_evidence(query, stop):
         )
         if read in done and not stop.is_set():
             return json.loads(read.result()[0].splitlines()[-1])
-    except ValueError, IndexError, TypeError, OSError:
+    except (ValueError, IndexError, TypeError, OSError):
         pass
     finally:
         cancel.cancel()
@@ -119,7 +119,7 @@ def lookup_kind(messages):
                         args = json.loads(args)
                     for c in args.get("calls", []):
                         called.add(c.get("name", ""))
-                except ValueError, TypeError, AttributeError:
+                except (ValueError, TypeError, AttributeError):
                     pass
     if "web_extract" in called:
         return "read"
@@ -128,6 +128,29 @@ def lookup_kind(messages):
     if any(n and n.startswith(("mcp__browseros_", "browser_exec")) for n in called):
         return "browser"
     return "none"
+
+
+def settle_segments(previous, streamed, final):
+    """Hermes can return the whole answer, the last few segments, or a prefix."""
+    segments = [*previous, *([streamed] if streamed else [])]
+    if not segments:
+        return final
+    complete = "\n\n".join(segments)
+    if not final or complete.startswith(final) or complete.endswith(final):
+        return complete
+    if final.startswith(complete):
+        return final
+    # Match only on segment boundaries. Keep the rendered pre-tool paragraphs
+    # once, even when the gateway repeats several of them in its last event.
+    offset = 0
+    for segment in previous:
+        if final.startswith(segment + "\n\n") or final == segment:
+            tail = complete[offset:]
+            return complete if tail.startswith(final) else complete[:offset] + final
+        offset += len(segment) + 2
+    if streamed and (streamed.startswith(final) or streamed.endswith(final)):
+        return complete
+    return "\n\n".join([*previous, final])
 
 
 class Sink:
@@ -176,12 +199,11 @@ class Sink:
         )
         if not exit_code:
             self.request_images(public)
-            streamed = "".join(self.current)
-            if streamed.startswith(answer) or streamed.endswith(answer):
-                answer = streamed
-            prefix = "\n\n".join(self.previous)
-            if prefix and not answer.startswith(prefix):
-                answer = prefix + ("\n\n" + answer if answer else "")
+            # A literal opening bracket is also a possible start of gallery
+            # metadata. At EOF there is no further delimiter to wait for.
+            if not answer and not public.end and public.prefix.strip() in ("[", "[["):
+                answer = public.prefix.strip()
+            answer = settle_segments(self.previous, "".join(self.current), answer)
         self.final = dict(answer=answer, sid=session_id, code=exit_code)
         return exit_code
 
@@ -249,11 +271,14 @@ async def main():
     # The bridge keeps a worker idle here. Warm Hermes image imports while
     # waiting for the next turn, keeping text usable on older installations.
     try:
-        import gateway.platforms.base
-        import tui_gateway.prompt_attachments
+        import gateway.platforms.base  # noqa: F401 - preload before stdin
+        import tui_gateway.prompt_attachments  # noqa: F401
     except ImportError:
         pass
-    req = json.loads(sys.stdin.readline())
+    line = sys.stdin.readline()
+    if not line:
+        return  # Idle worker released before receiving a request.
+    req = json.loads(line)
     home = Path.home() / ".hermes/profiles/daily"
     if get_hermes_home().resolve() != home.resolve():
         raise RuntimeError("Wrong profile")

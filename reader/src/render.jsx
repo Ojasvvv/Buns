@@ -196,7 +196,7 @@ function sectionize(blocks) {
   for (const b of blocks) {
     const m = b.type === 'markdown' && /^(#{1,5}) +([^\n]+)/.exec(b.text)
     if (m || b.type === 'heading') {
-      const label = m ? m[2].replace(/[*_`]/g, '') : b.text
+      const label = m ? m[2] : b.text
       groups.push({ label, level: m ? m[1].length : b.level || 2, id: 'part-' + b.key, items: [] })
       if (m && b.text.slice(m[0].length).trim()) {
         if (!fragments.has(b)) fragments.set(b, { ...b, text: b.text.slice(m[0].length) })

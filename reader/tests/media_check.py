@@ -1,7 +1,7 @@
-import base64, sys, io, tempfile, os
+import base64, sys, io, tempfile
 from pathlib import Path
 
-sys.path.insert(0, "../miso")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "miso"))
 import media
 from PIL import Image
 
@@ -9,7 +9,7 @@ from PIL import Image
 def fail(f, *a):
     try:
         f(*a)
-    except ValueError, OSError, TypeError:
+    except (ValueError, OSError, TypeError):
         return
     raise AssertionError("unexpectedly accepted")
 

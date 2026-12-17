@@ -24,3 +24,29 @@ const matrix = String.raw`\begin{matrix}x&y\\z&w\end{matrix}`
 assert.equal(decode(JSON.stringify({v:1, type:'math',tex:matrix})).tex, matrix)
 const withProse = math + '\n\nKeep the following explanation.'
 assert.equal(parser()(withProse).at(-1).text.trim(), 'Keep the following explanation.')
+
+const serialized = JSON.stringify(table)
+const suffix = '\n\nA paragraph after the table.'
+for (const example of [
+  serialized,
+  '```bun\n' + serialized + '```',
+  '```bun' + serialized + '```',
+  '```bun-v1' + serialized + '\n```',
+  fenced(serialized).replaceAll('\n', '\r\n'),
+]) {
+  const raw = example + suffix
+  for (const size of [1, 2, 5, 13, 37, 100]) {
+    const stream = parser()
+    for (let i = 0; i < raw.length; i += size) stream(raw.slice(0, i), true)
+    const result = stream(raw, false)
+    assert.equal(result[0].type, 'table', example)
+    assert.equal(result.at(-1).text.trim(), suffix.trim())
+    assert.deepEqual(result, parser()(raw, false))
+  }
+}
+assert.equal(parser()('```bun\n' + serialized)[0].type, 'table')
+assert.equal(parser()('```bun\n' + serialized.slice(0,-1))[0].type, 'fallback')
+assert.equal(parser()('```json\n' + serialized + '\n```')[0].type, 'code')
+assert.equal(parser()('~~~~markdown\n```bun' + serialized + '```\n~~~~')[0].files[0].source, '```bun' + serialized + '```')
+assert.equal(parser()('{"v":1,"type":"table","rows":[]}')[0].type, 'markdown')
+console.log('Settled tables, compact fences, CRLF and literal examples passed')

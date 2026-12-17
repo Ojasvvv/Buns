@@ -1,7 +1,8 @@
 // Hermes can omit whitespace-only deltas. Only infer boundaries with structural
 // evidence. Never run prose substitutions inside code, inline literals or math.
 export function boundaries(raw, live) {
-  if (!live && !/---#{1,5} |[:.!?]\s*\d+\. \*\*/.test(raw)) return raw
+  if (raw.includes('\r')) raw = raw.replace(/\r\n?/g, '\n')
+  if (!live && !raw.includes('```bun') && !/---#{1,5} |[:.!?]\s*\d+\. \*\*/.test(raw)) return raw
   let fence = '',
     math = false
   const lines = []
@@ -45,9 +46,13 @@ export function boundaries(raw, live) {
       continue
     }
     fence = open[1]
-    if (live && /^```bun(?:-v1)?(?:\{|$)/.test(line)) {
+    if (/^```bun(?:-v1)?(?:\{|$)/.test(line)) {
       fence = '```bun'
       line = line.replace(/^(```bun(?:-v1)?)(?=\{)/, '$1\n')
+      if (/}```$/.test(line)) {
+        line = line.slice(0, -3) + '\n```'
+        fence = ''
+      }
     } else if (live)
       line = line.replace(
         /^```(python|javascript|typescript|jsx|tsx|rust|java|bash|go)(?=def |import |from |class |function |\/\*|\/\/|const |fn |#|package |public )/,

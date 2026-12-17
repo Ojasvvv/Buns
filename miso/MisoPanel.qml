@@ -16,6 +16,7 @@ FocusScope {
     property bool chatting: false
     property bool expanded: false
     property bool ready: false
+    property int generation: 0
     property string anchor: ""
     property string draftPreview: ""
     property var earlySend: null
@@ -203,22 +204,33 @@ FocusScope {
     function open(input, spoken=false) {
         if(chatting || !field)return
         const msg=input.trim()
-        field.text=""
         anchor=/^\?\? (?:[a-f0-9]{32}|reply-\d+)-part-\d+$/.test(msg)?msg.slice(3):""
         const op=spoken?"ask":anchor?"state":msg==="/new" ? "new" : ["","??","/resume","/history"].includes(msg) ? "state" : "ask"
         if (overview) {
             service("handoff",JSON.stringify({op:op,text:msg}),raw=>{
-                if(JSON.parse(raw).ok)handoff()
+                const response=JSON.parse(raw)
+                if(response.ok){
+                    if(field && field.text===input)field.text=""
+                    handoff()
+                } else {
+                    problem=response.notice || "Could not open Bun."
+                    pasteNotice.restart()
+                }
             })
             return
         }
+        field.text=""
         problem=""
         chatting=true
+        const current=generation
         if(op==="state")ready=true
         else service(op,msg,raw=>{
-            if(!chatting)return
+            if(!chatting || current!==generation)return
             const response=JSON.parse(raw)
-            if(response.notice)problem=response.notice
+            if(response.notice){
+                problem=response.notice
+                if(op==="ask")draftText=msg
+            }
             ready=true
         })
     }
@@ -226,7 +238,7 @@ FocusScope {
         chatting=false
         if(field)field.forceActiveFocus()
     }
-    onChattingChanged: if(!chatting){earlySend=null;ready=false;expanded=false;problem="";draftImage="";draftPreview="";draftText="";if(!overview)service("discard","null",()=>{})}
+    onChattingChanged: if(!chatting){generation++;earlySend=null;ready=false;expanded=false;problem="";draftImage="";draftPreview="";draftText="";if(!overview)service("discard","null",()=>{})}
     Keys.onEscapePressed: leave()
     Loader {
         id:web

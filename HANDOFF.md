@@ -1,6 +1,6 @@
 # Bun engineering handoff
 
-Updated 17 December 2026 for Fedora KDE Plasma 6 on Wayland. The GitHub project is [Ojasvvv/Buns](https://github.com/Ojasvvv/Buns), branch `main`. This is the source for a customized, existing desktop. A clone alone does not install the desktop integration.
+Updated 18 December 2026 for Fedora KDE Plasma 6 on Wayland. The GitHub project is [Ojasvvv/Buns](https://github.com/Ojasvvv/Buns), branch `main`. This is the source for a customized, existing desktop. A clone alone does not install the desktop integration.
 
 ## Start here
 
@@ -8,7 +8,7 @@ Updated 17 December 2026 for Fedora KDE Plasma 6 on Wayland. The GitHub project 
 2. Work only on Bun's Hermes profile, whose **internal name remains daily**. Miso is the old implementation name retained in paths, service names and the D-Bus interface. Leave other profiles, shared Hermes code and system KDE files alone.
 3. Keep ordinary KRunner results, the current shortcut, inline replies, follow-ups, streaming and history. No separate reader window or activation command. No simulations, local Ollama vision, automatic background capture or subject-specific demonstration answers.
 4. Preserve the user's existing provider, tool access and disabled thinking unless asked to change them. Bun can act on the desktop. New Hermes sessions request `yolo=True`. Use synthetic inputs and an isolated session when testing. Avoid sending private selections or desktop images to a provider.
-5. Read [README.md](README.md) for the rendering contract, example and validation behavior. Build and test before installing. A push does not deploy files on this computer.
+5. Read [the rendering guide](docs/rendering.md) for the rendering contract, example and validation behavior. Build and test before installing. A push does not deploy files on this computer.
 
 ## User experience and acceptance checks
 
@@ -66,12 +66,10 @@ Knowledge.jsx, Illustration.jsx, Network.jsx, Heatmap.jsx, chart.jsx and diagram
 
 ## Build and verify
 
-Run from the repository root. On this host the ignored mascot can be restored from the installed directory. A different machine needs its own JPEG at that path. The build uses Node, npm, esbuild and system Python with PySide6 QtWebChannel. Runtime needs Plasma 6, QtWebEngine, QtWebChannel, Kirigami, Python dbus/GLib and Pillow, the Hermes environment, wl-clipboard, Spectacle, and audio utilities plus Handy for voice.
+Run from the repository root. The reader and QML generator use the bundled default-avatar.jpg unless you supply an ignored miso/Bun.jpeg. The build uses Node, npm, esbuild and system Python with PySide6 QtWebChannel. Runtime needs Plasma 6, QtWebEngine, QtWebChannel, Kirigami, Python dbus/GLib and Pillow, the Hermes environment, wl-clipboard, Spectacle, and audio utilities plus Handy for voice.
 
 ```bash
 set -e
-live="$HOME/.local/share/krunner-miso"
-test -f miso/Bun.jpeg || cp "$live/Bun.jpeg" miso/Bun.jpeg
 (
   cd reader
   npm ci
@@ -85,9 +83,9 @@ git diff --check
 git status -sb
 ```
 
-The browser harness uses a test WebChannel and discovers the first chromium_headless_shell directory under ~/.cache/ms-playwright. Check tests/shots.mjs if discovery fails. Run individual scripts from reader, for example `node tests/stability.mjs`. Python tests cover media, quick inputs and voice with fixtures. They do not record the real microphone.
+The browser harness uses a test WebChannel and uses Playwright’s matching Chromium shell. Set BUN_TEST_CHROMIUM to an absolute executable path to override it. Check tests/shots.mjs if discovery fails. Run individual scripts from reader, for example `node tests/stability.mjs`. Python tests cover media, quick inputs and voice with fixtures. They do not record the real microphone.
 
-At handoff, npm run build, all thirteen npm test scripts and the six Python checks passed with existing dependencies. A staged QML regeneration matched live Milou files, Overview.qml and MisoResults.qml. **The installed Overview panel/MisoPanel.qml differs from the generated one.** Review the diff and test in nested KDE before updating it. The live KRunner panel matches. No live desktop changes were made for this handoff. Browser tests cannot verify physical shortcuts, KWin behavior, native focus, provider latency or microphone release.
+The clean checkout passed all 13 reader scripts and seven Python checks. A nested KDE session exercised KRunner with the real bridge and a synthetic worker. The installed Overview panel, bridge and research skill differ from this checkout. Regenerate both QML targets and review the differences before deploying. Recheck physical shortcuts, native focus, provider timing and microphone release separately.
 
 ## Host layout and safe updates
 
@@ -125,7 +123,8 @@ echo "$stage"
 module=imports/org/kde/milou
 system=/usr/lib64/qt6/qml/org/kde/milou
 mkdir -p "$stage/$module"
-cp miso/{build.py,MisoPanel.qml,Inline.qml,Bun.jpeg} "$stage/"
+cp miso/{build.py,MisoPanel.qml,Inline.qml,default-avatar.jpg} "$stage/"
+if test -f miso/Bun.jpeg; then cp miso/Bun.jpeg "$stage/"; fi
 cp "$live/Overview.original" "$stage/"
 sed '/^prefer /d' "$system/qmldir" > "$stage/$module/qmldir"
 for f in libmilou.so ResultDelegate.qml; do ln -s "$system/$f" "$stage/$module/$f"; done

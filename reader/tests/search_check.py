@@ -48,3 +48,15 @@ async def check():
 
 asyncio.run(check())
 print("Native web sources, rejection of unreturned links and fallback passed")
+
+for prompt, expected in [
+    ("/web explain spring tides", "explain spring tides"),
+    ("look up how does a tide gauge work", "how does a tide gauge work"),
+    ("/web what does a tide gauge measure", "what does a tide gauge measure"),
+    ("explain spring tides", ""),
+    ("look up tides without searching the web", ""),
+    ("/web explain my private notes", ""),
+    ("/web", ""),
+]:
+    assert live_lookup.intent(prompt) == expected, prompt
+print("Explicit web requests and opt-outs passed")

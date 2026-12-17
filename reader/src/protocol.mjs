@@ -254,6 +254,17 @@ function legacy(lang, body) {
       }
   }
 }
+// Missing fences are recoverable only when the complete JSON is valid on
+// its own. Never close a truncated object or promote a partial model result.
+function completeBlock(body) {
+  if (body.length > 120000) return null
+  try {
+    const obj = JSON.parse(body)
+    return valid(obj) ? obj : null
+  } catch {
+    return null
+  }
+}
 function fence(lang, name, body, done, live) {
   if (lang === 'bun' || lang === 'bun-v1') {
     if (!done && live) {
@@ -269,7 +280,7 @@ function fence(lang, name, body, done, live) {
       }
       return { type: 'pending' }
     }
-    const block = done && decode(body)
+    const block = done ? decode(body) : completeBlock(body)
     return block || { type: 'fallback', text: body }
   }
   if (lang === 'flow' || lang === 'chart') {
@@ -308,6 +319,13 @@ export function parser() {
           issue: 'Large answer. Use Copy answer to get the complete source.',
         },
       ]
+    // A leading complete v1 table is sometimes returned without its fence.
+    if (/^\s*\{\s*"v"\s*:\s*1\s*,\s*"type"\s*:\s*"table"/.test(raw)) {
+      const end = raw.indexOf('\n', raw.indexOf('{'))
+      const line = end < 0 ? raw : raw.slice(0, end)
+      if (line.trimEnd().endsWith('}') && completeBlock(line)?.type === 'table')
+        raw = '```bun\n' + line + '\n```' + raw.slice(line.length)
+    }
     // Recover an unfenced leading Bun math line without consuming later prose.
     // Explicit JSON code examples still go through the ordinary code renderer.
     if (/^\s*\{\s*"v"\s*:\s*1\s*,\s*"type"\s*:\s*"(math|equation_derivation)"/.test(raw)) {

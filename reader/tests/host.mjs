@@ -33,6 +33,7 @@ export async function browserPage(turns, opts = {}) {
                   if (op === 'chatState')
                     res = payload === data.rev ? { unchanged: true, busy: data.busy } : data
                   if (op === 'askRich') {
+                    window.lastAsk = payload
                     data.turns.push({
                       q: payload.text,
                       a: '',
