@@ -92,6 +92,61 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
     assert instance.state["turns"][-1]["a"] == "Partial"
     assert instance.state["turns"][-1]["error"]
 
+    # Clarifications belong to the session in which Hermes requested them.
+    instance.state.update(sid="existing", pid="question-id", rotate=True)
+    with patch.object(bridge, "switching_to_cloudflare", return_value=False):
+        request(instance, "askRich", text="The second option", images=[])
+    follow = thread.call_args.kwargs["args"][0]
+    assert follow["sid"] == "existing" and follow["pid"] == "question-id"
+    assert not follow["carry"]
+    simulate(instance, [{"code": 0, "answer": "Thanks"}])
+
+    # Inspect the actual session file while the worker still owns the turn.
+    request(instance, "askRich", text="Explain", images=[])
+    worker = instance.spare = Mock()
+    worker.poll.return_value = None
+    recovered = []
+
+    def events():
+        yield json.dumps({"sid": "resumable"})
+        yield json.dumps({"delta": "Opening paragraph"})
+        recovered.append(bridge.load_state(bridge.FILE))
+        yield json.dumps({"code": 0, "answer": "Finished"})
+
+    worker.stdout = events()
+    instance.run({"text": "Explain"})
+    assert recovered[0]["turns"][-1]["a"].startswith("Opening paragraph")
+    assert recovered[0]["sid"] == "resumable"
+    assert not recovered[0]["busy"]
+    assert bridge.load_state(bridge.FILE)["turns"][-1]["a"] == "Finished"
+    instance.state["sid"] = ""
+
+    # Saving a new turn must succeed before we consume drafts or launch work.
+    before = json.loads(json.dumps(instance.state))
+    instance.drafts.add(uid)
+    with patch.object(Path, "replace", side_effect=OSError("full disk")):
+        thread.reset_mock()
+        refused = request(instance, "askRich", text="Do this", images=[uid])
+        assert "notice" in refused and instance.state == before
+        assert uid in instance.drafts
+        thread.assert_not_called()
+        assert "notice" in request(instance, "new")
+        assert instance.state == before
+    request(instance, "askRich", text="Try again", images=[])
+    with patch.object(Path, "replace", side_effect=OSError("full disk")):
+        simulate(instance, [
+            {"sid": "test", "model": "example"}, {"delta": "First"},
+            {"code": 0, "answer": "First and last"},
+        ])
+    assert instance.state["turns"][-1]["a"] == "First and last"
+    assert not instance.state["busy"] and json.loads(instance.chat_state(""))["warning"]
+    instance.state["sid"] = ""
+
+    for metadata in ({"limit": 4096}, {"used": None, "limit": "4096"}):
+        request(instance, "askRich", text="Example", images=[])
+        simulate(instance, [{"code": 0, "answer": "Complete", **metadata}])
+        assert not instance.state["busy"] and instance.state["turns"][-1]["a"] == "Complete"
+
     for _ in range(63):
         request(instance, "askRich", text="Example", images=[])
         simulate(instance, [{"code": 0, "answer": "Done"}])
@@ -113,3 +168,12 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
             assert last["error"] and last["a"].startswith(rows[-1]["a"])
             assert "interrupted" in last["a"] and "imageStatus" not in last
 print("Rejected drafts, input provenance, cancellation, capped history and patch delivery passed")
+
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder) / "session.json"
+    for broken in ('{"turns":[', 'null', '{"turns":null}', '{"turns":[null]}', '{"turns":[{"a":42}]}'):
+        path.write_text(broken)
+        restored = bridge.load_state(path)
+        assert not restored["busy"] and restored["turns"] == []
+        assert any(p.read_text() == broken for p in path.parent.glob('session.*.bak'))
+print("Checkpoint recovery and preservation of unreadable history passed")

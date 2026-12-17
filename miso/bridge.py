@@ -81,7 +81,23 @@ def load_state(path):
     state = fresh()
     if not path.exists():
         return state
-    saved = json.loads(path.read_text())
+    try:
+        saved = json.loads(path.read_text())
+        if not isinstance(saved, dict) or not isinstance(saved.get("turns", []), list):
+            raise ValueError("Invalid chat history")
+        for row in saved.get("turns", []):
+            if not isinstance(row, dict) or not all(
+                isinstance(row.get(field, ""), str) for field in ("q", "a")
+            ):
+                raise ValueError("Invalid chat entry")
+            row.setdefault("q", "")
+            row.setdefault("a", "")
+    except ValueError:
+        # Preserve the original bytes before the next successful save.
+        backup = path.with_suffix(f".{uuid.uuid4().hex}.bak")
+        path.rename(backup)
+        print(f"Unreadable Bun history preserved as {backup.name}", file=sys.stderr)
+        return state
     state.update(saved)
     turns = state["turns"]
     if state.get("model") == "@cf/zai-org/glm-4.7-flash":
@@ -114,6 +130,8 @@ def gallery_answer(row):
 
 
 class Bridge(dbus.service.Object):
+    save_failed = False
+
     def __init__(self, bus):
         self.bus = bus
         self.lock = threading.RLock()
@@ -241,10 +259,18 @@ class Bridge(dbus.service.Object):
                 return False
             voice.release_id = GLib.timeout_add(100, release)
 
-    def save(self):
+    def save(self, candidate=None):
         tmp = FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state, ensure_ascii=False))
-        tmp.replace(FILE)
+        try:
+            state = self.state if candidate is None else candidate
+            tmp.write_text(json.dumps(state, ensure_ascii=False))
+            tmp.replace(FILE)
+        except OSError:
+            if candidate is None:
+                self.save_failed = True
+            return False
+        self.save_failed = False
+        return True
 
     def asset(self, op, text):
         import media, io, base64
@@ -343,6 +369,7 @@ class Bridge(dbus.service.Object):
                     st["status"],
                     st["busy"],
                     st["used"],
+                    self.save_failed,
                 )
             )
         )
@@ -359,6 +386,8 @@ class Bridge(dbus.service.Object):
                 result["patch"] = last
         self.reported = (rev, last.get("id"))
         self.reported_answer = last.get("a") or ""
+        if self.save_failed:
+            result["warning"] = "Bun couldn’t save this conversation. Copy important replies before closing."
         result.update(rev=rev)
         return json.dumps(result, ensure_ascii=False)
 
@@ -448,8 +477,8 @@ class Bridge(dbus.service.Object):
                     )
                     return False
 
-                GLib.timeout_add(280, display)
                 if op == "state":
+                    GLib.timeout_add(280, display)
                     return '{"ok":true}'
             if op in ("pasteImage", "ingest", "image", "thumb", "export", "discard"):
                 return self.asset(op, text)
@@ -498,20 +527,25 @@ class Bridge(dbus.service.Object):
                     self.proc.send_signal(signal.SIGINT)
             elif op == "new" and not st["busy"]:
                 ready = st.get("ready", 0)
-                self.state = st = fresh()
+                st = fresh()
                 st["ready"] = ready
-                self.save()
+                if not self.save(st):
+                    return json.dumps({"notice": "Couldn’t reset the saved chat. Check available disk space."})
+                self.state = st
             elif op == "ask" and text.strip() and not st["busy"]:
                 text = str(text).strip()
                 if len(text) > 12000:
                     return json.dumps(
                         {"notice": "Please shorten this message to 12,000 characters."}
                     )
-                self.drafts.difference_update(images)
-                switch = switching_to_cloudflare(st)
+                # Prepare a candidate snapshot. Keep the current chat untouched
+                # if the write fails, including any active gallery lookup.
+                st = dict(st, turns=st["turns"].copy())
+                switch = not st["pid"] and switching_to_cloudflare(st)
                 if switch:
                     st.update(rotate=True, ready=0, pid="")
-                rotate = st["rotate"]
+                # A clarification can only be answered in the originating session.
+                rotate = st["rotate"] and not st["pid"]
                 req = dict(
                     text=text,
                     images=images,
@@ -529,7 +563,7 @@ class Bridge(dbus.service.Object):
                     if not (last.get("images") or last.get("selection") or last.get("screen")):
                         req["previous"] = last.get("topic") or intent(last["q"])
                 if st["turns"] and st["turns"][-1].get("imageStatus") == "loading":
-                    st["turns"][-1]["imageStatus"] = "superseded"
+                    st["turns"][-1] = dict(st["turns"][-1], imageStatus="superseded")
                 st["turns"].append(
                     dict(
                         q=text,
@@ -545,10 +579,14 @@ class Bridge(dbus.service.Object):
                 st.update(
                     status="Connecting", busy=True, turns=st["turns"][-60:], pid=""
                 )
+                if not self.save(st):
+                    return json.dumps({"notice": "Bun couldn’t save your question. Check disk space and try again."})
+                self.state = st
+                self.drafts.difference_update(images)
                 self.cancel = False
-                self.save()
                 threading.Thread(target=self.run, args=(req,), daemon=True).start()
             if via_hot:
+                GLib.timeout_add(280, display)
                 return '{"ok":true}'
             return json.dumps(
                 {k: v for k, v in st.items() if k not in ("sid", "pid")},
@@ -586,6 +624,7 @@ class Bridge(dbus.service.Object):
         result = None
         question = ""
         requested_images = False
+        next_checkpoint = 0
         try:
             until = time.monotonic() + min(60, s.get("ready", 0) - time.time())
             while True:
@@ -639,6 +678,12 @@ class Bridge(dbus.service.Object):
                         question = msg["question"]
                     if msg.get("delta"):
                         row["a"] += msg["delta"]
+                        # Keep restart recovery useful without rewriting the
+                        # entire history on every token.
+                        now = time.monotonic()
+                        if now >= next_checkpoint:
+                            next_checkpoint = now + 2
+                            self.save()
                     if "code" in msg:
                         result = msg
                     self.notify_change()
@@ -675,8 +720,10 @@ class Bridge(dbus.service.Object):
                     row["lookup"] = result["lookup"]
                     if result.get("topic"):
                         row["topic"] = result["topic"]
-                if result.get("limit"):
-                    s.update(used=result["used"], limit=result["limit"])
+                # Optional usage metadata must never prevent a turn settling.
+                used, limit = result.get("used"), result.get("limit")
+                if type(used) is int and type(limit) is int and used >= 0 and limit > 0:
+                    s.update(used=used, limit=limit)
                     s["rotate"] = rollover(s["used"], s["limit"], s["model"])
                     if s["used"] and groq_limit(s["model"]):
                         s["ready"] = time.time() + cooldown(s["used"], s["rotate"])
