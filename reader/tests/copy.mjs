@@ -19,6 +19,7 @@ try {
     data.rev++
   })
   await page.getByText('Another line').waitFor()
+  assert.equal(await page.locator('.replyActions button').getAttribute('aria-label'), 'Copy answer')
   await copy('.replyActions button', 'First line\n\n**Another line**')
   await page.locator('header button[aria-label^="Previous"]').click()
   await copy('.replyActions button', 'Previous reply')
@@ -40,4 +41,18 @@ try {
   assert.deepEqual(inline.errors, [])
 } finally {
   await inline.browser.close()
+}
+
+const href = 'https://example.org/data)1?part=1&lang=en'
+const result = '**Search results**  [example.org](<' + href + '>)'
+const links = await browserPage([{ id: 'result', q: 'Source?', a: result }])
+try {
+  links.page.setDefaultTimeout(3500)
+  const link = links.page.getByRole('link', { name: 'example.org' })
+  assert.equal(await link.getAttribute('href'), href)
+  await links.page.getByRole('button', { name: 'Copy answer' }).click()
+  assert.equal(await links.page.evaluate(() => copied), result)
+  assert.deepEqual(links.errors, [])
+} finally {
+  await links.browser.close()
 }

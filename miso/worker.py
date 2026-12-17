@@ -1,6 +1,6 @@
 """One KRunner turn, through Hermes' local session authority."""
 
-import asyncio, json, signal, sys, uuid
+import asyncio, json, re, signal, sys, uuid
 from pathlib import Path
 from hermes_constants import get_hermes_home
 from hermes_cli.gateway_client import connect_gateway
@@ -84,13 +84,18 @@ def cited_answer(answer, docs):
         answer = (
             "I found these sources but could not confirm a direct answer from them."
         )
-    if not any(d["url"] in answer for d in docs):
+    # Require a complete URL. A different path or query with a common
+    # prefix should not suppress the actual search results.
+    if not any(
+        re.search(r"(?<![\w/=?&])" + re.escape(d["url"]) + r"(?=$|[\s>)\]]|[.,!?:;](?:\s|$))", answer)
+        for d in docs
+    ):
         links = [
             "["
             + urlsplit(d["url"]).hostname.removeprefix("www.")
-            + "]("
+            + "](<"
             + d["url"]
-            + ")"
+            + ">)"
             for d in docs[:2]
         ]
         answer += "\n\n**Search results**  " + " · ".join(links)

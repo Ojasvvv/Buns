@@ -31,13 +31,13 @@ export function Button({ name, icon: Icon, children, ...props }) {
   )
 }
 export function CopyButton({ text, name = 'Copy', showName = false }) {
-  const [label, set] = useState('')
+  const [receipt, set] = useState(null)
+  const label = receipt?.text === text ? receipt?.label : ''
   useEffect(() => {
-    if (label) {
-      let id = setTimeout(() => set(''), 1800)
-      return () => clearTimeout(id)
-    }
-  }, [label])
+    if (!receipt) return
+    const id = setTimeout(() => set(null), 1800)
+    return () => clearTimeout(id)
+  }, [receipt])
   return (
     <Button
       name={label || name}
@@ -45,9 +45,9 @@ export function CopyButton({ text, name = 'Copy', showName = false }) {
       onClick={async () => {
         try {
           await host('copy', text)
-          set('Copied')
+          set({ text, label: 'Copied' })
         } catch {
-          set('Copy failed')
+          set({ text, label: 'Copy failed' })
         }
       }}
     >

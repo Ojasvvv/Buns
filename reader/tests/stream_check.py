@@ -139,3 +139,10 @@ for literal in ["<", "<a", "<th", "[", "[["]:
 assert model_turn(["<think>still private"], "")[-1] == ""
 assert model_turn([], "[[images:incomplete")[-1] == ""
 assert model_turn(["    indented code"], "    indented code")[-1] == "    indented code"
+
+# A longer URL containing the returned URL is not a citation for that source.
+assert "Search results" in worker.cited_answer("[Different page](https://example.org/source-2)", sources)
+assert "Search results" not in worker.cited_answer("[Page](https://example.org/source)", sources)
+assert "Search results" not in worker.cited_answer("See https://example.org/source.", sources)
+odd_url = "https://example.org/data)1"
+assert "(<" + odd_url + ">)" in worker.cited_answer("Found.", [{"url": odd_url}])
