@@ -1,5 +1,18 @@
 import React, { useEffect, useState, useRef, createContext, useContext } from 'react'
-import { Check, Copy, Maximize, Minimize, Plus, Minus, RotateCcw, Download } from 'lucide-react'
+import {
+  Waypoints,
+  FileCode2,
+  Table2,
+  ChevronDown,
+  Check,
+  Copy,
+  Maximize,
+  Minimize,
+  Plus,
+  Minus,
+  RotateCcw,
+  Download,
+} from 'lucide-react'
 export const Theme = createContext('light'),
   Media = createContext([])
 export async function host(op, payload = '') {
@@ -17,7 +30,7 @@ export function Button({ name, icon: Icon, children, ...props }) {
     </button>
   )
 }
-export function CopyButton({ text, name = 'Copy' }) {
+export function CopyButton({ text, name = 'Copy', showName = false }) {
   const [label, set] = useState('')
   useEffect(() => {
     if (label) {
@@ -38,7 +51,7 @@ export function CopyButton({ text, name = 'Copy' }) {
         }
       }}
     >
-      {label && <span role="status">{label}</span>}
+      {label ? <span role="status">{label}</span> : showName && name}
     </Button>
   )
 }
@@ -68,7 +81,7 @@ export function Table({ columns, rows }) {
     </div>
   )
 }
-export function Zoom({ children, svg, title, natural }) {
+export function Zoom({ children, svg, title, natural, extra }) {
   const [zoom, set] = useState(1),
     [full, toggle] = useState(false),
     drag = useRef(),
@@ -107,10 +120,11 @@ export function Zoom({ children, svg, title, natural }) {
       </div>
       <div
         className="viewport"
+        style={{ '--zoom': zoom }}
         ref={box}
         tabIndex="0"
         onPointerDown={(e) => {
-          if (e.pointerType === 'touch' || e.target.closest('button')) return
+          if (e.pointerType === 'touch' || e.target.closest('button, [role=button], .drawing g')) return
           e.currentTarget.setPointerCapture(e.pointerId)
           drag.current = [e.clientX + box.current.scrollLeft, e.clientY + box.current.scrollTop]
         }}
@@ -135,20 +149,36 @@ export function Zoom({ children, svg, title, natural }) {
   return full ? (
     <dialog ref={win} onClose={() => toggle(false)}>
       {content}
+      {extra}
     </dialog>
   ) : (
-    <figure>{content}</figure>
+    <figure>
+      {content}
+      {extra}
+    </figure>
   )
 }
+// Bounded to this off-the-record web view. Never cache full-resolution media.
+const previews = new Map()
+export function rememberThumb(id, data) {
+  if (!id || !data) return
+  previews.set(id, 'data:image/jpeg;base64,' + data)
+  if (previews.size > 12) previews.delete(previews.keys().next().value)
+}
 export function Photo({ id, alt, regions = [], thumb = false }) {
-  const [src, set] = useState(''),
+  const [src, set] = useState(() => (thumb ? previews.get(id) || '' : '')),
     [pick, select] = useState(0)
   useEffect(() => {
     let active = true
+    if (thumb && previews.has(id)) {
+      set(previews.get(id))
+      return
+    }
     set('')
     if (id)
       host(thumb ? 'thumb' : 'image', id)
         .then((v) => {
+          if (thumb) rememberThumb(id, v.data)
           if (active) set('data:image/jpeg;base64,' + v.data)
         })
         .catch(() => active && set('failed'))
@@ -187,12 +217,60 @@ export function Photo({ id, alt, regions = [], thumb = false }) {
 export function Attachment(b) {
   return <Photo {...b} id={useContext(Media)[b.index]} />
 }
-export function Fallback({ text, issue }) {
+export function Inspector({ kind = 'table', label, count, open = false, children }) {
+  const Icon = kind === 'graph' ? Waypoints : kind === 'source' ? FileCode2 : Table2
   return (
-    <details className="problem">
-      <summary>{issue || 'Unsupported or incomplete block'} · View source</summary>
-      <pre>{text?.slice(0, 120000)}</pre>
+    <details className={'inspector ' + kind} open={open}>
+      <summary>
+        <Icon size={16} />
+        <span>{label}</span>
+        {count && <small>{count}</small>}
+        <ChevronDown size={15} />
+      </summary>
+      <div className="inspection">{children}</div>
     </details>
+  )
+}
+// Rejected payloads can still carry useful prose. Treat every field as text.
+function readable(text) {
+  const clip = (v) => (typeof v === 'string' ? v.trim().slice(0, 1800) : '')
+  try {
+    const d = JSON.parse(text.slice(0, 120000))
+    if (!d || typeof d !== 'object') return {}
+    const title = clip(d.title)
+    const body = [d.text, d.caption, d.body, d.description].map(clip).find(Boolean)
+    const list = [d.parts, d.nodes, d.items, d.steps, d.events, d.entities].find(Array.isArray) || []
+    const items = list
+      .slice(0, 32)
+      .map((x) => [clip(x?.label) || clip(x?.name), clip(x?.note) || clip(x?.text) || clip(x?.description)])
+      .filter(([a, b]) => a || b)
+    return { title, body, items }
+  } catch {
+    return {}
+  }
+}
+export function Fallback({ text = '', issue }) {
+  const { title, body, items = [] } = readable(text)
+  return (
+    <div className="problem">
+      {title && <h4>{title}</h4>}
+      {issue && <p>{issue}</p>}
+      {body && <p>{body}</p>}
+      {items.length > 0 && (
+        <dl>
+          {items.map(([a, b], i) => (
+            <div key={i}>
+              <dt>{a}</dt>
+              <dd>{b}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <Inspector kind="source" label={body || items.length ? 'Original source' : 'View unrendered content'}>
+        <CopyButton text={text} name="Copy source" />
+        <pre>{text.slice(0, 120000)}</pre>
+      </Inspector>
+    </div>
   )
 }
 export class Guard extends React.Component {

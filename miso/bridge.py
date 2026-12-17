@@ -1,5 +1,6 @@
 """One local desktop conversation shared between KRunner and Overview."""
 
+from voice import Voice
 import dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
 import uuid, threading, subprocess, time, signal, os, json, sys, math, yaml
@@ -81,11 +82,23 @@ class Bridge(dbus.service.Object):
         self.bus = bus
         self.lock = threading.RLock()
         self.proc = None
+        self.spare = None
+        self.worker_lock = threading.Lock()
+        self.waiters = []
+        self.flush_pending = False
         self.cancel = False
         self.seen = 0
         self.pending = 0
+        self.voice = None
+        bus.add_signal_receiver(
+            self.shortcut_event, dbus_interface="org.kde.kglobalaccel.Component",
+            bus_name="org.kde.kglobalaccel", path="/component/kwin",
+            member_keyword="event", arg1="BunHandy",
+        )
+        self.capturing = False
         self.drafts = set()
         self.reported = None
+        self.reported_answer = ""
         self.state = fresh()
         if FILE.exists():
             self.state.update(json.loads(FILE.read_text()))
@@ -103,6 +116,107 @@ class Bridge(dbus.service.Object):
         super().__init__(
             dbus.service.BusName(NAME, bus=bus, do_not_queue=True), "/Miso"
         )
+
+    def start_worker(self):
+        # One process per turn. Import Hermes before the prompt, but wait on
+        # stdin before opening a gateway connection or creating a session.
+        return subprocess.Popen(
+            command(ROOT / "worker.py"), cwd=Path.home(),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True,
+        )
+
+    def prepare_worker(self):
+        def prepare():
+            with self.worker_lock:
+                if self.spare is None or self.spare.poll() is not None:
+                    try:
+                        self.spare = self.start_worker()
+                    except OSError:
+                        self.spare = None
+        threading.Thread(target=prepare, daemon=True).start()
+
+    def notify_change(self):
+        # Called with the state lock held. Combine bursts into one UI update.
+        if self.waiters and not self.flush_pending:
+            self.flush_pending = True
+            GLib.timeout_add(16, self.flush_changes)
+
+    def flush_changes(self):
+        with self.lock:
+            self.flush_pending = False
+            waiting, self.waiters = self.waiters, []
+        for reply in waiting:
+            reply()
+        return False
+
+    @dbus.service.method(NAME, in_signature="ss", out_signature="s",
+                         async_callbacks=("done", "failed"), sender_keyword="sender")
+    def NextState(self, op, revision, done, failed, sender=None):
+        if not self.allowed(sender):
+            failed(dbus.exceptions.DBusException("Requires KDE desktop"))
+            return
+        with self.lock:
+            raw = self.chat_state(revision, wait=True)
+            if raw is not None:
+                done(raw)
+                return
+            def deliver(timeout=False):
+                with self.lock:
+                    if timeout:
+                        if deliver not in self.waiters:
+                            return False
+                        self.waiters.remove(deliver)
+                    else:
+                        GLib.source_remove(timer)
+                    value = self.chat_state(revision)
+                done(value)
+                return False
+            self.waiters.append(deliver)
+            timer = GLib.timeout_add(600, deliver, True)
+
+    @dbus.service.method(NAME, in_signature="ss", out_signature="s",
+                         async_callbacks=("done", "failed"), sender_keyword="sender")
+    def QuickAsk(self, op, unused, done, failed, sender=None):
+        if self.bus.get_name_owner("org.kde.krunner") != sender or op not in ("selection", "screen"):
+            failed(dbus.exceptions.DBusException("Requires KRunner"))
+            return
+        if self.capturing or self.state["busy"] or self.state["pid"]:
+            done(json.dumps({"notice": "Finish the current Bun turn first."}))
+            return
+        self.capturing = True
+
+        def deliver(result):
+            self.capturing = False
+            self.drafts.update(result.get("images", []))
+            done(json.dumps(result, ensure_ascii=False))
+            return False
+
+        def collect():
+            try:
+                import quick
+                result = quick.selection() if op == "selection" else quick.screen()
+            except Exception:
+                result = {"notice": "Bun couldn’t read that input. Try again."}
+            GLib.idle_add(deliver, result)
+
+        threading.Thread(target=collect, daemon=True).start()
+
+    def shortcut_event(self, component, shortcut, timestamp, event=None):
+        # KWin can generate release/press pairs during auto-repeat.
+        voice = self.voice
+        if not voice or voice.stop.is_set() or shortcut != "BunHandy":
+            return
+        if voice.release_id:
+            GLib.source_remove(voice.release_id)
+            voice.release_id = 0
+        if event == "globalShortcutReleased":
+            def release():
+                voice.release_id = 0
+                if voice is self.voice:
+                    voice.finish()
+                return False
+            voice.release_id = GLib.timeout_add(100, release)
 
     def save(self):
         tmp = FILE.with_suffix(".tmp")
@@ -131,22 +245,96 @@ class Bridge(dbus.service.Object):
                 with (folder / name).open("x") as f:
                     f.write(val)
                 return json.dumps(dict(file=name))
-            if op == "ingest":
-                uid = media.ingest(val)
+            if op == "pasteImage":
+                # Only read an image on an explicit paste from KRunner.
+                types = (
+                    subprocess.check_output(
+                        ["wl-paste", "--list-types"],
+                        timeout=2,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    .decode()
+                    .splitlines()
+                )
+                mime = next(
+                    (
+                        t
+                        for t in ("image/png", "image/jpeg", "image/webp")
+                        if t in types
+                    ),
+                    None,
+                )
+                if not mime:
+                    return json.dumps(
+                        dict(notice="Copy a PNG, JPEG or WebP image first.")
+                    )
+                import tempfile
+
+                with tempfile.TemporaryFile() as buf:
+                    subprocess.run(
+                        ["wl-paste", "--no-newline", "--type", mime],
+                        stdout=buf,
+                        stderr=subprocess.DEVNULL,
+                        check=True,
+                        timeout=4,
+                    )
+                    if buf.tell() > media.LIMIT:
+                        return json.dumps(dict(notice="Choose an image under 8 MiB."))
+                    buf.seek(0)
+                    preview = io.BytesIO()
+                    uid = media.ingest_bytes(buf.read(), preview)
                 self.drafts.add(uid)
-                return json.dumps(dict(id=uid))
+                return json.dumps(dict(id=uid, preview=base64.b64encode(preview.getvalue()).decode()))
+            if op == "ingest":
+                preview = io.BytesIO()
+                uid = media.ingest(val, preview)
+                self.drafts.add(uid)
+                return json.dumps(dict(id=uid, preview=base64.b64encode(preview.getvalue()).decode()))
             if val not in saved | self.drafts:
                 raise ValueError()
-            raw = media.read(val)
-            if op == "thumb":
-                with Image.open(io.BytesIO(base64.b64decode(raw))) as im:
-                    im.thumbnail((240, 200))
-                    buf = io.BytesIO()
-                    im.save(buf, format="JPEG", quality=87)
-                    raw = base64.b64encode(buf.getvalue()).decode()
+            if op != "thumb":
+                return json.dumps(dict(data=media.read(val)))
+            with Image.open(io.BytesIO(media.image_bytes(val))) as im:
+                im.draft("RGB", (240, 200))
+                im.thumbnail((240, 200))
+                buf = io.BytesIO()
+                im.save(buf, format="JPEG", quality=87)
+                raw = base64.b64encode(buf.getvalue()).decode()
             return json.dumps(dict(data=raw))
         except Exception:
             return json.dumps(dict(notice="Could not process this file."))
+
+    def chat_state(self, text, wait=False):
+        st = self.state
+        self.seen = time.monotonic()
+        last = st["turns"][-1] if st["turns"] else {}
+        rev = str(
+            hash(
+                (
+                    len(st["turns"]),
+                    last.get("id"),
+                    last.get("a"),
+                    st["status"],
+                    st["busy"],
+                    st["used"],
+                )
+            )
+        )
+        if rev == text:
+            return None if wait and st["busy"] else json.dumps(dict(unchanged=True, busy=st["busy"]))
+        result = {k: v for k, v in st.items() if k not in ("sid", "pid")}
+        if last.get("id") and self.reported == (text, last["id"]):
+            result.pop("turns")
+            answer = last.get("a") or ""
+            if self.reported_answer and answer.startswith(self.reported_answer):
+                result["patch"] = {k: v for k, v in last.items() if k != "a"}
+                result["append"] = answer[len(self.reported_answer):]
+            else:
+                result["patch"] = last
+        self.reported = (rev, last.get("id"))
+        self.reported_answer = last.get("a") or ""
+        result.update(rev=rev)
+        return json.dumps(result, ensure_ascii=False)
 
     def allowed(self, sender):
         for name in ("org.kde.krunner", "org.kde.KWin"):
@@ -166,8 +354,46 @@ class Bridge(dbus.service.Object):
         with self.lock:
             self.seen = time.monotonic()
             st = self.state
+            selection = screen = False
             via_hot = op == "handoff"
             images = []
+            if op == "voice":
+                if self.bus.get_name_owner("org.kde.KWin") != sender:
+                    raise ValueError()
+                if self.voice and self.voice.deadline > time.monotonic():
+                    return "{}"
+                if self.voice:
+                    self.voice.cancel()
+                self.voice = Voice()
+                self.bus.get_object("org.kde.krunner", "/App", introspect=False).query(
+                    "?? " + self.voice.token, dbus_interface="org.kde.krunner.App",
+                    reply_handler=lambda: None, error_handler=lambda e: None,
+                )
+                return "{}"
+            if op in ("claimVoice", "voiceResult", "cancelVoice", "voiceRelease"):
+                if self.bus.get_name_owner("org.kde.krunner") != sender:
+                    raise ValueError()
+                voice = self.voice
+                if not voice or text != voice.token:
+                    return '{"expired":true}'
+                if op == "cancelVoice" or time.monotonic() > voice.deadline:
+                    voice.cancel()
+                    self.voice = None
+                    return '{"expired":true}'
+                if op == "claimVoice" and not voice.claimed:
+                    voice.claimed = True
+                    if not voice.stop.is_set():
+                        voice.deadline = time.monotonic() + 90
+                    return '{"ok":true}'
+                if not voice.claimed:
+                    return '{"expired":true}'
+                if op == "voiceRelease":
+                    voice.finish()
+                    return "{}"
+                if voice.result is None:
+                    return json.dumps(dict(waiting=True, transcribing=voice.stop.is_set()))
+                self.voice = None
+                return json.dumps(voice.result)
             if op == "handoffPending":
                 pending = self.pending > time.monotonic()
                 self.pending = 0
@@ -195,37 +421,18 @@ class Bridge(dbus.service.Object):
                 GLib.timeout_add(280, display)
                 if op == "state" or st["busy"]:
                     return '{"ok":true}'
-            if op in ("ingest", "image", "thumb", "export", "discard"):
+            if op in ("pasteImage", "ingest", "image", "thumb", "export", "discard"):
                 return self.asset(op, text)
             if op == "chatState":
-                last = st["turns"][-1] if st["turns"] else {}
-                rev = str(
-                    hash(
-                        (
-                            len(st["turns"]),
-                            last.get("id"),
-                            last.get("a"),
-                            st["status"],
-                            st["busy"],
-                            st["used"],
-                        )
-                    )
-                )
-                if rev == text:
-                    return json.dumps(dict(unchanged=True, busy=st["busy"]))
-                result = {k: v for k, v in st.items() if k not in ("sid", "pid")}
-                if last.get("id") and self.reported == (text, last["id"]):
-                    result.pop("turns")
-                    result["patch"] = last
-                self.reported = (rev, last.get("id"))
-                result.update(rev=rev)
-                return json.dumps(result, ensure_ascii=False)
+                return self.chat_state(text)
             if op == "askRich":
                 import media
 
                 try:
                     data = json.loads(text)
                     images = data["images"]
+                    selection = data.get("selection") is True
+                    screen = data.get("screen") is True
                     if not isinstance(images, list) or len(images) > media.MAX_COUNT:
                         raise ValueError()
                     if images and st["pid"]:
@@ -277,6 +484,8 @@ class Bridge(dbus.service.Object):
                 req = dict(
                     text=text,
                     images=images,
+                    selection=selection,
+                    screen=screen,
                     sid="" if rotate else st["sid"],
                     carry=handoff(st["turns"]) if rotate else "",
                     pid=st["pid"],
@@ -327,20 +536,17 @@ class Bridge(dbus.service.Object):
                         break
                     s["status"] = f"Groq • sending in {left}s"
                 time.sleep(0.2)
-            p = subprocess.Popen(
-                command(ROOT / "worker.py"),
-                cwd=Path.home(),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
+            with self.worker_lock:
+                p, self.spare = self.spare, None
+            if p is None or p.poll() is not None:
+                p = self.start_worker()
             with self.lock:
                 self.proc = p
                 if self.cancel:
                     p.terminate()
             p.stdin.write(json.dumps(req) + "\n")
             p.stdin.close()
+            self.prepare_worker()
             for line in p.stdout:
                 try:
                     msg = json.loads(line)
@@ -365,6 +571,7 @@ class Bridge(dbus.service.Object):
                         row["a"] += msg["delta"]
                     if "code" in msg:
                         result = msg
+                    self.notify_change()
             p.wait()
         except Exception:
             print("Bun worker unavailable", file=sys.stderr)
@@ -402,6 +609,7 @@ class Bridge(dbus.service.Object):
                 ):
                     s["rotate"] = True
                 s.update(status="", busy=False)
+                self.notify_change()
                 self.save()
                 if time.monotonic() - self.seen > 2 and not self.cancel:
                     subprocess.Popen(
@@ -421,4 +629,5 @@ if __name__ == "__main__":
     os.umask(0o077)
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     server = Bridge(dbus.SessionBus())
+    server.prepare_worker()
     GLib.MainLoop().run()

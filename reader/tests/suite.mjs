@@ -25,6 +25,12 @@ for (const kind of ['bar', 'area', 'pie', 'line', 'comparison', 'histogram', 'sc
       ...(['pie', 'histogram'].includes(kind) ? [] : [{ name: 'Page', values: [6, 12] }]),
     ],
   })
+add('flow', { links: [{ from: 'Paper', to: 'Binding', value: 3 }] })
+add('heatmap', { columns: ['A', 'B'], rows: ['C'], values: [[4, 6]] })
+add('illustration', {
+  caption: 'Example',
+  parts: [{ label: 'Centre', tone: 'gold', note: 'Origin', marks: [['dot', 300, 150, 32]] }],
+})
 add('heading', { text: 'Data and code' })
 add('code', {
   files: [
@@ -76,14 +82,8 @@ add('memory_visualization', {
     { address: '1', value: 8, note: 'Cache line' },
   ],
 })
-add('algorithm_trace', {
-  frames: [
-    { values: [8, 3, 6, 1], active: [1, 3], note: 'Compare' },
-    { values: [8, 1, 6, 3], note: 'Swap' },
-  ],
-})
-for (const mode of ['merge_sort', 'binary_search', 'linear', 'paging', 'compound'])
-  add('interactive_example', { mode })
+add('knowledge', { basis: 'illustrative', entities: [{ id: 'A', label: 'Origin' }] })
+add('passage', { role: 'glossary', items: [{ label: 'Term', text: 'Definition' }] })
 add('quiz', { question: '2 + 2?', choices: ['3', '4'], correct: 1, explanation: 'Two pairs.' })
 add('expandable_section', { title: 'Read more', body: 'A little more.' })
 add('image', { index: 0, alt: 'Screenshot' })
@@ -210,11 +210,6 @@ try {
   await page.locator('.pair').waitFor()
   await btn('Reveal answer').click()
   assert.match(await page.locator('fieldset').innerText(), /Two pairs/)
-  await btn('Play').first().click()
-  await btn('Pause').first().click()
-  await btn('Next step').first().click()
-  await btn('Previous step').first().click()
-  await btn('Restart trace').first().click()
   for (const w of [320, 390, 760, 1110, 1340]) await size(w)
   await btn('Switch theme').click()
   for (const w of [1360, 360]) await size(w)
@@ -225,7 +220,7 @@ try {
   for (const i of [55, 56, 57, 58, 59]) {
     await go(i)
     if (i === 55) await page.locator('.matrix').first().waitFor()
-    if (i === 56) await page.locator('.trace').first().waitFor()
+    if (i === 56) assert.equal(await page.locator('.trace,.example').count(), 0)
     if (i === 57) assert.ok((await page.locator('.katex').count()) > 2)
     if (i === 58) assert.equal(await page.locator('.gallery img').count(), 2)
     await size(360)

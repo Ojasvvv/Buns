@@ -17,33 +17,47 @@ import {
   ImagePlus,
 } from 'lucide-react'
 import { Answer } from './render'
-import { Theme, Photo, CopyButton, Button, host, Guard } from './widgets'
+import { Theme, Photo, rememberThumb, CopyButton, Button, host, Guard } from './widgets'
 import 'katex/dist/katex.min.css'
 import './style.css'
+const root = createRoot(document.getElementById('root'))
 window.bunReady = new Promise((resolve, reject) => {
   if (!window.qt || !window.QWebChannel) return reject(Error('Open Bun through KRunner.'))
   new QWebChannel(window.qt.webChannelTransport, (ch) => {
     const api = ch.objects.bun
     if (!api.result) {
       resolve(api)
+      mount(1)
       return
     }
-    let id = 0
+    let id = 0, session = 0
     const pending = new Map()
     api.result.connect((token, value) => {
       const fn = pending.get(token)
       pending.delete(token)
       fn?.(value)
     })
+    function sync() {
+      if (session === api.session) return
+      session = api.session
+      for (const done of pending.values()) done('{"notice":"Chat closed"}')
+      pending.clear()
+      if (location.hash) history.replaceState(null, '', location.href.split('#')[0])
+      mount(session)
+    }
+    if (api.sessionChanged) {
+      api.sessionChanged.connect(sync)
+      sync()
+    } else mount(1)
     resolve({
+      waitForChanges: !!api.sessionChanged,
       request(op, payload, done) {
-        const token = String(++id)
-        if (!['leave', 'height'].includes(op)) pending.set(token, done)
+        const token = session + "/" + (++id)
+        if (op !== 'leave') pending.set(token, done)
         else done('{}')
         api.request(token, op, payload)
       },
     })
-    api.request('0', 'ready', '')
   })
 })
 function fileData(f, progress) {
@@ -65,6 +79,7 @@ const lookups = {
 }
 function App() {
   const [state, update] = useState({ turns: [] }),
+    [outgoing, sending] = useState(null),
     [selected, select] = useState(null),
     [text, edit] = useState(''),
     [files, set] = useState([]),
@@ -81,16 +96,20 @@ function App() {
     bar = useRef(),
     gallery = useRef(),
     queue = useRef(Promise.resolve()),
+    wake = useRef(null),
     revision = useRef(''),
     pending = useRef(false)
   const { turns, busy, status, used, limit } = state,
     n = turns.length,
-    i = selected == null ? n - 1 : Math.min(n - 1, selected),
-    row = turns[i],
-    latest = i === n - 1
-  const theme = mode || state.theme || 'light',
+    drafting = files.length > 0 && selected == null && !outgoing,
+    i = drafting || outgoing ? n : selected == null ? n - 1 : Math.min(n - 1, selected),
+    row = outgoing || turns[i],
+    latest = i >= n - 1 && !(files.length && selected != null)
+  const [systemTheme, setSystemTheme] = useState(null)
+  const theme =
+      mode || systemTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
     identity = row?.id || 'reply-' + i
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
   useLayoutEffect(() => {
@@ -104,22 +123,69 @@ function App() {
   useEffect(() => {
     if (zoom != null) gallery.current.showModal()
   }, [zoom])
+  const initialized = useRef(false),
+    epoch = useRef(0)
+  useLayoutEffect(() => {
+    if (!initialized.current && (systemTheme || notice)) {
+      initialized.current = true
+      requestAnimationFrame(() => requestAnimationFrame(async () => {
+        try {
+          const draft = await host('ready')
+          if (draft.text !== undefined) edit(draft.text)
+          if (draft.response?.notice) warn(draft.response.notice)
+          else if (draft.response?.turns) {
+            epoch.current++
+            update(draft.response)
+            revision.current = ''
+            edit('')
+            set([])
+            wake.current?.()
+          }
+        } catch (e) {
+          warn(e.message)
+        }
+      }))
+      area.current?.focus()
+    }
+  }, [systemTheme, notice])
   useEffect(() => {
     let active = true,
-      timer
+      timer,
+      polling = false,
+      requested = false
+    wake.current = () => {
+      if (polling) {
+        requested = true
+        return
+      }
+      clearTimeout(timer)
+      timer = setTimeout(poll, 0)
+    }
     async function poll() {
+      polling = true
       let delay = 650
       try {
+        const requestEpoch = epoch.current
         const s = await host('chatState', revision.current)
         if (!active) return
-        if (!s.unchanged) {
+        if (requestEpoch !== epoch.current || pending.current) {
+          delay = 160
+        } else if (!s.unchanged) {
+          if (s.theme) setSystemTheme(s.theme)
+          if (s.draftImage) {
+            rememberThumb(s.draftImage, s.draftPreview)
+            edit(s.draftText || '')
+            set([{ id: s.draftImage, key: crypto.randomUUID(), name: 'Clipboard image' }])
+          }
           revision.current = s.rev
-          update((prev) =>
-            s.patch && prev.turns.at(-1)?.id === s.patch.id
-              ? { ...prev, ...s, turns: [...prev.turns.slice(0, -1), s.patch] }
-              : s,
-          )
-          if (s.busy) delay = 160
+          update((prev) => {
+            const last = prev.turns.at(-1)
+            if (!s.patch) return s
+            if (s.patch.id !== last?.id) return prev
+            const next = s.append === undefined ? s.patch : { ...s.patch, a: last.a + s.append }
+            return { ...prev, ...s, turns: [...prev.turns.slice(0, -1), next] }
+          })
+          if (s.busy) delay = (await window.bunReady).waitForChanges ? 0 : 95
           if (s.warning) warn(s.warning)
           if (s.anchor) {
             const pos = s.turns.findIndex((row, j) =>
@@ -132,34 +198,26 @@ function App() {
             }
           }
           if (s.launch) select(s.launch.position)
-        } else if (s.busy) delay = 180
+        } else if (s.busy) delay = (await window.bunReady).waitForChanges ? 0 : 110
       } catch (e) {
         warn(e.message)
         delay = 2000
       }
-      if (active) timer = setTimeout(poll, delay)
+      polling = false
+      if (active) timer = setTimeout(poll, requested ? 0 : delay)
+      requested = false
     }
     poll()
     return () => {
       active = false
+      wake.current = null
       clearTimeout(timer)
     }
   }, [])
-  useLayoutEffect(() => {
-    if (!window.qt || !main.current) return
-    const content = main.current.querySelector('article'),
-      header = document.querySelector('header'),
-      footer = document.querySelector('footer')
-    if (!content) return
-    const resize = new ResizeObserver(() => {
-      host('height', Math.ceil(content.offsetHeight + header.offsetHeight + footer.offsetHeight + 12))
-    })
-    resize.observe(content)
-    resize.observe(footer)
-    return () => resize.disconnect()
-  }, [identity])
   function page(j) {
-    if (j >= 0 && j < n) select(j === n - 1 ? null : j)
+    if (outgoing) return
+    if (files.length && j === n) select(null)
+    else if (j >= 0 && j < n) select(j === n - 1 && !files.length ? null : j)
   }
   useEffect(() => {
     const handler = (e) => {
@@ -201,7 +259,8 @@ function App() {
           throw Error('Use PNG, JPEG or WebP up to 8 MiB.')
         const data = await fileData(f, (p) => patch(key, { progress: p }))
         patch(key, { progress: 85 })
-        const { id } = await host('ingest', data)
+        const { id, preview } = await host('ingest', data)
+        rememberThumb(id, preview)
         patch(key, { id, progress: 100 })
       } catch (e) {
         patch(key, { error: e.message })
@@ -213,18 +272,48 @@ function App() {
       .slice(0, 4 - files.length)
       .map((f) => ({ key: crypto.randomUUID(), file: f, name: f.name, progress: 0 }))
     if (list.length > entries.length) warn('Up to four images per message.')
+    select(null)
     set((prev) => prev.concat(entries).slice(0, 4))
     for (const e of entries) prepare(e.key, e.file)
   }
+  const tray = (
+    <div className="tray">
+      {files.map((f) => (
+        <div key={f.key} title={f.name}>
+          {f.id ? (
+            <Photo thumb id={f.id} alt={f.name} />
+          ) : f.error ? (
+            <small className="error">
+              {f.error}
+              <button onClick={() => prepare(f.key, f.file)}>Retry</button>
+            </small>
+          ) : (
+            <progress max="100" value={f.progress} />
+          )}
+          <Button
+            icon={X}
+            name={'Remove ' + f.name}
+            disabled={lock}
+            onClick={() => set((old) => old.filter((x) => x.key !== f.key))}
+          />
+        </div>
+      ))}
+    </div>
+  )
   const ready = !lock && !busy && (text.trim() || files.length) && files.every((x) => x.id)
   async function action(op, payload = '', clear = false) {
     if (pending.current) return
+    epoch.current++
     pending.current = true
     warn('')
     wait(true)
+    if (clear && op === 'askRich') {
+      sending({ q: payload.text, images: payload.images, id: 'sending', a: '' })
+    }
     try {
       const s = await host(op, payload)
       if (s.turns) {
+        epoch.current++
         update(s)
         revision.current = s.rev || ''
       }
@@ -237,11 +326,15 @@ function App() {
     } catch (e) {
       warn(e.message)
     } finally {
+      sending(null)
       pending.current = false
+      wake.current?.()
       wait(false)
-      area.current.focus()
     }
   }
+  useLayoutEffect(() => {
+    if (!lock) area.current?.focus()
+  }, [lock])
   function send() {
     if (!ready) return
     if (!files.length && text.trim() === '/copy') {
@@ -297,7 +390,7 @@ function App() {
               disabled={i <= 0}
               onClick={() => page(i - 1)}
             />
-            {n ? i + 1 + ' / ' + n : 'New chat'}
+            {drafting ? 'Draft' : outgoing ? 'Sending…' : n ? i + 1 + ' / ' + n : 'New chat'}
             <Button
               name="Next reply (Alt+Right)"
               icon={ChevronRight}
@@ -305,11 +398,15 @@ function App() {
               onClick={() => page(i + 1)}
             />
           </span>
-          <small className="context">
+          <small
+            className="context"
+            style={{ '--used': (limit ? Math.min(100, (100 * used) / limit) : 0) + '%' }}
+            title="Context used, including tools"
+          >
             {state.rotate
               ? 'New session on next turn'
               : limit
-                ? ((used * 100) / limit).toFixed(1) + '% context incl. tools'
+                ? ((used * 100) / limit).toFixed(1) + '% context'
                 : ''}
           </small>
           <Button name="New conversation" icon={Plus} disabled={busy || lock} onClick={() => ask(!confirm)} />
@@ -338,25 +435,31 @@ function App() {
             bar.current.style.width = (100 * m.scrollTop) / Math.max(1, m.scrollHeight - m.clientHeight) + '%'
           }}
         >
-          {row ? (
+          {drafting ? (
+            <div className="draftPreview">{tray}</div>
+          ) : row ? (
             <article key={identity}>
-              <div className="meta">
-                <span>Question {i + 1}</span>
-                {row.continued && <small>Continued session</small>}
-                {lookups[row.lookup] && (
-                  <small>
-                    <Globe size={13} /> {lookups[row.lookup]}
-                  </small>
-                )}
-                <CopyButton text={row.a} name="Copy answer" />
-                <Button
-                  name="Retry as a new turn"
-                  icon={RotateCcw}
-                  disabled={busy || lock}
-                  onClick={() => action('askRich', { text: row.q, images: row.images || [] })}
-                />
+              <div className="askLine">
+                <div className="meta">
+                  <span>Question {i + 1}</span>
+                  {row.continued && <small>Continued session</small>}
+                  {lookups[row.lookup] && (
+                    <small>
+                      <Globe size={13} /> {lookups[row.lookup]}
+                    </small>
+                  )}
+                  <CopyButton text={row.q} name="Copy question" />
+                  <Button
+                    name="Retry as a new turn"
+                    icon={RotateCcw}
+                    disabled={busy || lock}
+                    onClick={() => action('askRich', { text: row.q, images: row.images || [] })}
+                  />
+                </div>
+                <div className="question" aria-label="Your message" dir="auto">
+                  {row.q}
+                </div>
               </div>
-              <div className="question">{row.q}</div>
               {row.images?.length > 0 && (
                 <div className="gallery">
                   {row.images.map((id, k) => (
@@ -370,6 +473,11 @@ function App() {
               <Guard data={row.a}>
                 <Answer row={row} identity={identity} live={busy && latest} />
               </Guard>
+              {row.a && (
+                <div className="replyActions">
+                  <CopyButton text={row.a} name="Copy answer" showName />
+                </div>
+              )}
             </article>
           ) : (
             <div className="empty">
@@ -392,33 +500,12 @@ function App() {
               {status || 'Working'}…
             </div>
           )}
-          {!latest && <small>Reading an earlier reply. New messages continue the latest turn.</small>}
+          {!latest && <small>Viewing history · Follow-ups go to the latest reply.</small>}
           <div className="composer">
-            {files.length > 0 && (
+            {files.length > 0 && !outgoing && (
               <>
-                <div className="tray">
-                  {files.map((f) => (
-                    <div key={f.key} title={f.name}>
-                      {f.id ? (
-                        <Photo thumb id={f.id} alt={f.name} />
-                      ) : f.error ? (
-                        <small className="error">
-                          {f.error}
-                          <button onClick={() => prepare(f.key, f.file)}>Retry</button>
-                        </small>
-                      ) : (
-                        <progress max="100" value={f.progress} />
-                      )}
-                      <Button
-                        icon={X}
-                        name={'Remove ' + f.name}
-                        disabled={lock}
-                        onClick={() => set((old) => old.filter((x) => x.key !== f.key))}
-                      />
-                    </div>
-                  ))}
-                </div>
-                <small>Ollama reads images locally. Extracted text and descriptions go to Cloudflare.</small>
+                {!drafting && tray}
+                <small>When you send, Hermes shares the images with your configured vision provider.</small>
               </>
             )}
             <div className="composeRow">
@@ -444,7 +531,7 @@ function App() {
                 aria-label="Message Bun"
                 rows="1"
                 autoFocus
-                value={text}
+                value={outgoing ? '' : text}
                 disabled={lock}
                 onInput={(e) => edit(e.target.value)}
                 onKeyDown={(e) => {
@@ -492,8 +579,6 @@ function App() {
     </Theme.Provider>
   )
 }
-createRoot(document.getElementById('root')).render(
-  <Guard>
-    <App />
-  </Guard>,
-)
+function mount(session) {
+  root.render(session ? <Guard key={session}><App /></Guard> : null)
+}

@@ -4,12 +4,20 @@ import QtWebChannel
 import org.kde.kirigami as K
 WebEngineView {
     id: view
+    property bool streaming: false
     property bool loaded: false
+    readonly property bool presenting: panel.chatting && panel.ready && !panel.pasting
+    property int serial: 0
+    onPresentingChanged: {
+        streaming=false
+        loaded=false
+        if(presenting)serial++
+    }
     property bool failed: false
     readonly property url entry: Qt.resolvedUrl("../../../../../dist/index.html")
     url:entry
     focus:true
-    backgroundColor: K.Theme.backgroundColor
+    backgroundColor: panel.paper
     profile: WebEngineProfile {offTheRecord:true}
     settings.javascriptCanAccessClipboard:false
     settings.javascriptCanOpenWindows:false
@@ -27,13 +35,30 @@ WebEngineView {
     function focusChat(){forceActiveFocus()}
     TextEdit {id:clipboard;visible:false;textFormat:TextEdit.PlainText}
     webChannel:WebChannel {
+        propertyUpdateInterval: 0
         registeredObjects:[QtObject {
             id: api
             WebChannel.id:"bun"
             signal result(string token,string value)
+            readonly property int session: view.presenting ? view.serial : 0
+            function reveal(token, response){
+                if(!session || !token.startsWith(session+"/"))return
+                const draft=panel.draftPreview ? {text:panel.draftText, response:response} : {}
+                result(token,JSON.stringify(draft))
+                view.loaded=true
+                panel.draftPreview=""
+                panel.draftImage=""
+                panel.draftText=""
+                panel.earlySend=null
+                view.focusChat()
+            }
             function request(token:string, op:string, payload:string) {
-                if(op==="height"){panel.preferred=Math.max(260,Math.min(1300,Number(payload)));return}
-                if (op==="ready"){view.loaded=true;return}
+                if(!session || !token.startsWith(session+"/"))return
+                if (op==="ready"){
+                    if(panel.earlySend)panel.earlySend.then(raw=>api.reveal(token,JSON.parse(raw)))
+                    else reveal(token,null)
+                    return
+                }
                 if (op==="leave"){Qt.callLater(panel.leave);return}
                 if (op==="copy"){
                     clipboard.text=JSON.parse(payload)
@@ -49,10 +74,24 @@ WebEngineView {
                     return
                 }
                 if(!["chatState","askRich","stop","new","image","thumb","ingest","export"].includes(op))return
-                panel.service(op,op==="chatState"?JSON.parse(payload):payload,raw=>{
-                    if(op==="chatState" && !JSON.parse(payload)){
+                const state=op==="chatState"
+                const revision=state ? JSON.parse(payload) : ""
+                const wait=state && !!revision && view.streaming
+                panel.service(wait?"nextState":op,state?revision:payload,raw=>{
+                    if(!api.session || !token.startsWith(api.session+"/"))return
+                    if(state){
                         const s=JSON.parse(raw)
-                        s.theme=K.Theme.backgroundColor.hslLightness<0.5?"dark":"light"
+                        view.streaming=!!s.busy
+                        if(revision){
+                            api.result(token,raw)
+                            return
+                        }
+                        if(!view.loaded)s.theme=panel.K.Theme.backgroundColor.hslLightness<0.5?"dark":"light"
+                        if(panel.draftImage){
+                            s.draftImage=panel.draftImage
+                            s.draftPreview=panel.draftPreview
+                            s.draftText=panel.draftText
+                        }
                         if(panel.anchor)s.anchor=panel.anchor
                         if(panel.problem){s.warning=panel.problem;panel.problem=""}
                         raw=JSON.stringify(s)

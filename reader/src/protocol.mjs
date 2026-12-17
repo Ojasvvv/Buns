@@ -1,3 +1,6 @@
+import { boundaries } from './stream.mjs'
+import { expandPaths, visual, checkVisual, flowShape } from './visual.mjs'
+import { knowledge, passage, consistent } from './knowledge.mjs'
 import { z } from 'zod'
 const s = z.string().min(1).max(6000),
   short = z.string().min(1).max(180),
@@ -17,6 +20,9 @@ const file = o({
   notes: arr(o({ line: pos, text: s, level: z.enum(['info', 'warning', 'error']).optional() })).optional(),
 })
 const fields = {
+  ...visual,
+  knowledge,
+  passage,
   text: { text: s },
   paragraph: { text: s },
   heading: { text: short, level: idx.min(1).max(5).optional() },
@@ -52,15 +58,8 @@ const fields = {
     series: arr(o({ name: short, values: arr(num, 500) }), 10),
   },
   step_by_step: { steps: arr(o({ label: short, text: s }), 64) },
-  algorithm_trace: {
-    frames: arr(o({ values: arr(value, 64), active: z.array(idx).max(64).optional(), note: s }), 150),
-  },
   memory_visualization: {
     cells: arr(o({ address: short, value, group: short.optional(), note: s.optional() }), 160),
-  },
-  interactive_example: {
-    mode: z.enum(['paging', 'linear', 'compound', 'binary_search', 'merge_sort']),
-    values: arr(num, 24).optional(),
   },
   quiz: { question: s, choices: arr(s, 8).min(2), correct: idx, explanation: s },
   expandable_section: { body: s },
@@ -99,14 +98,14 @@ export const schemas = Object.fromEntries(
 export function valid(d) {
   const k = d?.type
   if (!Object.hasOwn(schemas, k) || !schemas[k].safeParse(d).success) return false
+  if (Object.hasOwn(visual, k)) return checkVisual(d)
+  if (k === 'knowledge') return consistent(d)
   if (graphs.includes(k)) {
     const ids = new Set(d.nodes.map((x) => x.id))
     return ids.size === d.nodes.length && d.edges.every((x) => ids.has(x.from) && ids.has(x.to))
   }
   if (k === 'table') return d.rows.every((r) => r.length === d.columns.length)
   if (k === 'quiz') return d.correct < d.choices.length
-  if (k === 'algorithm_trace')
-    return d.frames.every((f) => !f.active || f.active.every((i) => i < f.values.length))
   if (k === 'code')
     return d.files.every((f) => {
       const n = f.source.split('\n').length
@@ -118,22 +117,27 @@ export function valid(d) {
   if (k === 'chart')
     return (
       d.series.every((r) => r.values.length === d.labels.length) &&
-      (k !== 'pie' ||
+      (d.kind !== 'pie' ||
         (d.series.length === 1 &&
           d.series[0].values.every((x) => x >= 0) &&
           d.series[0].values.some((x) => x > 0))) &&
-      (k !== 'scatter' || d.labels.every((x) => typeof x === 'number')) &&
-      (k !== 'time' || d.labels.every((x) => Number.isFinite(typeof x === 'number' ? x : Date.parse(x))))
+      (d.kind !== 'scatter' || d.labels.every((x) => typeof x === 'number')) &&
+      (d.kind !== 'time' || d.labels.every((x) => Number.isFinite(typeof x === 'number' ? x : Date.parse(x))))
     )
   return true
 }
 export function decode(raw) {
   if (raw.length > 120000) return null
   try {
-    let depth = 0,
-      quote = false,
+    const closing = []
+    let quote = false,
       escape = false
-    for (const c of raw) {
+    const figure = /"type"\s*:\s*"illustration"/.test(raw)
+    let start = 0,
+      fixed = '',
+      repairs = 0
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw[i]
       if (escape) {
         escape = false
         continue
@@ -143,10 +147,48 @@ export function decode(raw) {
         continue
       }
       if (c === '"') quote = !quote
-      else if (!quote && '{['.includes(c) && ++depth > 16) return null
-      else if (!quote && '}]'.includes(c)) depth--
+      else if (!quote && '{['.includes(c)) {
+        closing.push(c === '{' ? '}' : ']')
+        if (closing.length > 16) return null
+      } else if (!quote && '}]'.includes(c)) {
+        if (figure && c === '}' && closing.at(-1) === ']' && closing.at(-2) === '}' && repairs < 3) {
+          closing.pop()
+          fixed += raw.slice(start, i) + ']'
+          start = i
+          repairs++
+        }
+        if (closing.pop() !== c) return null
+        if (!closing.length && figure && /^\s*\]\s*}\s*$/.test(raw.slice(i + 1))) {
+          raw = raw.slice(0, i + 1)
+          repairs++
+        }
+      }
     }
-    const obj = JSON.parse(raw)
+    // Only complete unambiguous missing containers at the end of a closed fence.
+    if (quote || closing.length > 3) return null
+    let obj = JSON.parse(fixed + raw.slice(start) + closing.reverse().join(''))
+    if (repairs && obj?.type !== 'illustration') return null
+    if (obj?.type === 'illustration') obj = expandPaths(obj)
+    if (obj?.type === 'flow' && obj.edges) obj = flowShape(obj)
+    // Keep saved conversations legible without accepting old widgets as live components.
+    if (['interactive_example', 'algorithm_trace'].includes(obj?.type)) {
+      const notes = Array.isArray(obj.frames)
+        ? obj.frames
+            .map((f) => f?.note)
+            .filter((n) => typeof n === 'string')
+            .slice(0, 150)
+        : []
+      const values =
+        Array.isArray(obj.values) && obj.values.every(Number.isFinite)
+          ? obj.values.slice(0, 24).join(', ')
+          : ''
+      return {
+        type: 'plain',
+        text:
+          [typeof obj.title === 'string' && obj.title, values, ...notes].filter(Boolean).join('\n') ||
+          'Archived interactive example removed.',
+      }
+    }
     return valid(obj) ? obj : null
   } catch {
     return null
@@ -180,18 +222,28 @@ function legacy(lang, body) {
         type: 'chart',
         kind: 'bar',
         labels: rows.map((r) => r[0]),
-        series: rows[0]
-          .slice(1)
-          .map((_, i) => ({
-            name: header[i + 1] || 'Series ' + (i + 1),
-            values: rows.map((r) => Number(r[i + 1].replace(/%$/, ''))),
-          })),
+        series: rows[0].slice(1).map((_, i) => ({
+          name: header[i + 1] || 'Series ' + (i + 1),
+          values: rows.map((r) => Number(r[i + 1].replace(/%$/, ''))),
+        })),
       }
   }
 }
 function fence(lang, name, body, done, live) {
   if (lang === 'bun' || lang === 'bun-v1') {
-    if (!done && live) return { type: 'pending' }
+    if (!done && live) {
+      // Parts contain only scalar fields and arrays. Only a closed part object
+      // can end a preview. Validate the entire prefix before it reaches React.
+      if (body.length <= 120000 && /"type"\s*:\s*"illustration"/.test(body)) {
+        const end = body.lastIndexOf('}')
+        if (end >= 0) {
+          const prefix = body.slice(0, end + 1)
+          const result = decode(prefix)
+          if (result?.type === 'illustration') return { ...result, partial: true }
+        }
+      }
+      return { type: 'pending' }
+    }
     const block = done && decode(body)
     return block || { type: 'fallback', text: body }
   }
@@ -231,14 +283,7 @@ export function parser() {
           issue: 'Large answer. Use Copy answer to get the complete source.',
         },
       ]
-    if (live)
-      raw = raw
-        .replace(/^```(bun|bun-v1)(?=\{)/gm, '```$1\n')
-        .replace(
-          /^```(python|javascript|typescript|jsx|tsx|rust|java|bash|go)(?=def |import |from |class |function |\/\*|\/\/|const |fn |#|package |public )/gm,
-          '```$1\n',
-        )
-        .replace(/^(#{1,5} [^\n#]+)(#{2,5} )/gm, '$1\n\n$2')
+    raw = boundaries(raw, live)
     if (!raw.startsWith(last)) {
       cursor = 0
       frozen = []
@@ -310,21 +355,4 @@ export function parser() {
     }
     return result
   }
-}
-
-// If a requested simulation was omitted or malformed, compute one locally.
-// Never reinterpret rejected fields as props. Use only the user's numeric list.
-export function withSimulation(blocks,question,live){
- if (live||!question||!/\b(playable|interactive|animate|animation|visualize|walkthrough)\b/i.test(question)
-     || /\b(no|without|don't|avoid|only)\b/i.test(question)
-     || blocks.some(b=>b.type==='interactive_example'||b.type==='algorithm_trace')) return blocks
- const mode=/\bmerge[ -]?sort\b/i.test(question)?'merge_sort':/\bbinary search\b/i.test(question)?'binary_search':null
- if(!mode)return blocks
- const example={v:1,type:'interactive_example',mode,title:'Interactive '+mode.replace('_',' ')}
- const numbers=question.match(/-?\d+(?:\.\d+)?(?:[,\s]+-?\d+(?:\.\d+)?)+/g)
- if(numbers?.length===1)example.values=numbers[0].split(/[,\s]+/).map(Number)
- if(!valid(example))return blocks
- const idx=blocks.findIndex(b=>b.type==='fallback'&&b.text.length<120000&&/"type"\s*:\s*"(algorithm_trace|interactive_example)"/.test(b.text))
- if(idx<0)return [...blocks,{...example,key:'local'}]
- return blocks.map((b,i)=>i===idx?{...example,key:b.key}:b)
 }

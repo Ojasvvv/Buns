@@ -2,7 +2,7 @@ import { createHighlighterCore } from 'shiki/core'
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 const highlighter = createHighlighterCore({
   engine: createJavaScriptRegexEngine(),
-  themes: [import('@shikijs/themes/github-dark'), import('@shikijs/themes/github-light')],
+  themes: [import('@shikijs/themes/gruvbox-dark-medium'), import('@shikijs/themes/gruvbox-light-hard')],
   langs: [],
 })
 const loaders = {
@@ -37,5 +37,8 @@ export async function tokens(source, lang, theme) {
   if (!Object.hasOwn(loaders, lang)) return
   const h = await highlighter
   if (!h.getLoadedLanguages().includes(lang)) await h.loadLanguage(loaders[lang]())
-  return h.codeToTokens(source, { lang, theme: 'github-' + theme }).tokens
+  return h.codeToTokens(source, {
+    lang,
+    theme: theme === 'dark' ? 'gruvbox-dark-medium' : 'gruvbox-light-hard',
+  }).tokens
 }

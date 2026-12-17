@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "krunnertop",
+        "Name": "KRunner and Bun",
+        "Description": "Open KRunner at the top center and route Handy voice questions to Bun",
+        "Icon": "system-run",
+        "Version": "1.0",
+        "License": "GPL-2.0-or-later"
+    },
+    "X-Plasma-API": "javascript"
+}

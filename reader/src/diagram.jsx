@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext, useRef } from 'react'
 import mermaid from 'mermaid'
 import purify from 'dompurify'
-import { Theme, Zoom } from './widgets'
+import { Theme, Zoom, Inspector } from './widgets'
 let counter = 0,
   queue = Promise.resolve()
 const label = (s) =>
@@ -72,23 +72,23 @@ export default function Diagram(b) {
           themeVariables:
             mode === 'dark'
               ? {
-                  primaryColor: '#203b50',
-                  primaryTextColor: '#e2e7ec',
-                  primaryBorderColor: '#5897c5',
-                  lineColor: '#a3b1be',
-                  edgeLabelBackground: '#1b1e23',
-                  secondaryColor: '#18433d',
-                  tertiaryColor: '#2b3340',
+                  primaryColor: '#452a26',
+                  primaryTextColor: '#f8ebda',
+                  primaryBorderColor: '#e88769',
+                  lineColor: '#c5b59e',
+                  edgeLabelBackground: '#1d1b1a',
+                  secondaryColor: '#263e34',
+                  tertiaryColor: '#3c3223',
                   darkMode: true,
                 }
               : {
-                  primaryColor: '#e9f3fb',
-                  primaryTextColor: '#17384e',
-                  primaryBorderColor: '#6a9dbd',
-                  lineColor: '#607b8e',
-                  edgeLabelBackground: '#fcfcfb',
-                  secondaryColor: '#e3f4ef',
-                  tertiaryColor: '#f1f4f6',
+                  primaryColor: '#ffe6d7',
+                  primaryTextColor: '#402619',
+                  primaryBorderColor: '#ad573a',
+                  lineColor: '#796654',
+                  edgeLabelBackground: '#fffaf1',
+                  secondaryColor: '#e0f1df',
+                  tertiaryColor: '#f4ecd9',
                 },
           fontFamily: 'Noto Sans, sans-serif',
           suppressErrorRendering: true,
@@ -101,7 +101,18 @@ export default function Diagram(b) {
           FORBID_ATTR: ['href', 'xlink:href'],
         })
         if (!cleaned.includes('<svg') || !cleaned.includes('<text')) throw Error('Diagram layout')
-        if (active) set(cleaned)
+        const doc = new DOMParser().parseFromString(cleaned, 'image/svg+xml')
+        for (const label of doc.querySelectorAll('.edgeLabel text')) {
+          label.style.paintOrder = 'stroke'
+          label.style.stroke = mode === 'dark' ? '#191715' : '#fffaf1'
+          label.style.strokeWidth = '6px'
+          label.style.strokeLinejoin = 'round'
+        }
+        for (const rect of doc.querySelectorAll('.node rect')) {
+          rect.setAttribute('rx', '10')
+          rect.setAttribute('ry', '10')
+        }
+        if (active) set(new XMLSerializer().serializeToString(doc.documentElement))
       })
       .catch(() => active && fail(true))
     return () => {
@@ -128,23 +139,33 @@ export default function Diagram(b) {
       ) : (
         !error && <p role="status">Laying out diagram…</p>
       )}
-      <details open={error}>
-        <summary>{error ? 'Diagram unavailable · ' : ''}Nodes and connections</summary>
-        <ul>
-          {b.nodes.map((n) => (
-            <li key={n.id}>
-              {n.label} {n.detail?.join(' · ')}
-            </li>
+      <Inspector
+        open={error}
+        kind="graph"
+        label={error ? 'Diagram in words' : 'Explore diagram'}
+        count={b.nodes.length + ' nodes · ' + b.edges.length + ' links'}
+      >
+        <div className="nodeList">
+          {b.nodes.map((n, i) => (
+            <div key={n.id}>
+              <span className="nodeName">
+                <i style={{ background: 'var(--' + ['mint', 'gold', 'orchid', 'coral'][i % 4] + ')' }} />
+                {n.label}
+              </span>
+              {n.detail?.length > 0 && <small>{n.detail.join(' · ')}</small>}
+              {b.edges
+                .filter((e) => e.from === n.id)
+                .map((e, j) => (
+                  <div key={j} className="nodeLink">
+                    <span aria-hidden="true">↳</span>
+                    {e.label && <span>{e.label}</span>}
+                    <b>{names[e.to]}</b>
+                  </div>
+                ))}
+            </div>
           ))}
-        </ul>
-        <ol>
-          {b.edges.map((e, i) => (
-            <li key={i}>
-              {names[e.from]} → {names[e.to]} {e.label}
-            </li>
-          ))}
-        </ol>
-      </details>
+        </div>
+      </Inspector>
     </>
   )
 }

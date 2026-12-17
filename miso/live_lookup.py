@@ -119,8 +119,11 @@ def compact(s,size):
     return ' '.join(s.split())[:size]
 
 async def fetch(query,home):
+    # BrowserOS and the Hermes extraction tools can initialize independently.
+    search=asyncio.create_task(asyncio.to_thread(google,query,home))
+    await asyncio.sleep(0)
     from tools.web_tools import web_search_tool,web_extract_tool
-    try:hits=await asyncio.to_thread(google,query,home)
+    try:hits=await search
     except Exception:hits=[]
     engine='Google'
     if not hits:

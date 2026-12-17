@@ -2,9 +2,9 @@ import React, { lazy, Suspense, memo, useMemo, useState, useRef, useEffect } fro
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import math from 'remark-math'
-import { parser, graphs, withSimulation } from './protocol.mjs'
+import { parser, graphs } from './protocol.mjs'
 import { Code, Console, Diff, Tree } from './code'
-import { Timeline, Trace, Memory, Quiz, Example } from './lessons'
+import { Timeline, Memory, Quiz } from './lessons'
 import { host, Table, Guard, Fallback, Attachment, Media, Button } from './widgets'
 import { ChevronRight, Link, Lightbulb, TriangleAlert } from 'lucide-react'
 const Diagram = lazy(() => import('./diagram')),
@@ -79,7 +79,51 @@ function Derivation({ steps }) {
     </ol>
   )
 }
+function Passage({ role, items, subtitle }) {
+  const body = items.map(({ label, text }, i) => {
+    const content = <Prose text={text} />
+    if (role === 'faq')
+      return (
+        <details key={i}>
+          <summary>{label}</summary>
+          {content}
+        </details>
+      )
+    if (role === 'references' || role === 'takeaways')
+      return (
+        <li key={i}>
+          <strong>{label}</strong>
+          {content}
+        </li>
+      )
+    return (
+      <div key={i}>
+        <dt>{label}</dt>
+        <dd>{content}</dd>
+      </div>
+    )
+  })
+  return (
+    <div className={'passage ' + role}>
+      {subtitle && <p className="subtitle">{subtitle}</p>}
+      {role === 'faq' ? (
+        body
+      ) : role === 'references' ? (
+        <ol>{body}</ol>
+      ) : role === 'takeaways' ? (
+        <ul>{body}</ul>
+      ) : (
+        <dl>{body}</dl>
+      )}
+    </div>
+  )
+}
 const registry = {
+  illustration: lazy(() => import('./Illustration')),
+  flow: Chart,
+  heatmap: lazy(() => import('./Heatmap')),
+  passage: Passage,
+  knowledge: lazy(() => import('./Knowledge')),
   text: Prose,
   paragraph: Prose,
   heading: ({ text, level = 2 }) => React.createElement('h' + level, {}, text),
@@ -91,9 +135,7 @@ const registry = {
   math: Formula,
   equation_derivation: Derivation,
   ...Object.fromEntries(graphs.map((type) => [type, Diagram])),
-  algorithm_trace: Trace,
   memory_visualization: Memory,
-  interactive_example: Example,
   quiz: Quiz,
   timeline: Timeline,
   table: Table,
@@ -130,7 +172,7 @@ const registry = {
   plain: ({ text }) => <pre>{text}</pre>,
   pending: () => (
     <p className="pending" role="status">
-      Preparing interactive block…
+      Preparing content…
     </p>
   ),
   fallback: Fallback,
@@ -140,7 +182,9 @@ const Render = memo(function Render({ b }) {
   return (
     <Guard data={b}>
       <Suspense fallback={<p className="pending">Typesetting…</p>}>
-        {b.title && !graphs.includes(b.type) && b.type !== 'expandable_section' && <h4>{b.title}</h4>}
+        {b.title && !graphs.includes(b.type) && !['expandable_section', 'illustration'].includes(b.type) && (
+          <h4>{b.title}</h4>
+        )}
         <Component {...b} />
       </Suspense>
     </Guard>
@@ -160,19 +204,29 @@ function sectionize(blocks) {
       }
     } else groups.at(-1).items.push(b)
   }
+  const stack = []
+  for (const group of groups) {
+    while (stack.length && stack.at(-1).level >= group.level) stack.pop()
+    group.ancestors = stack.map((s) => s.id)
+    if (group.level) stack.push(group)
+  }
   return groups
 }
 const empty = []
 export function Answer({ row, live, identity }) {
   const [copied, mark] = useState('')
   const parse = useMemo(() => parser(), [identity])
-  const sections = useMemo(() => sectionize(withSimulation(parse(row.a, live),row.q,live)), [parse, row.a, row.q, live])
+  const sections = useMemo(() => sectionize(parse(row.a, live)), [parse, row.a, row.q, live])
   const [fold, set] = useState({}),
     [active, select] = useState('intro'),
     root = useRef()
   const long = sections.length > 3 && row.a.length > 900
   function jump(key) {
-    set((f) => ({ ...f, [key]: false }))
+    set((f) => {
+      const next = { ...f, [key]: false }
+      for (const parent of sections.find((s) => s.id === key)?.ancestors || []) next[parent] = false
+      return next
+    })
     history.replaceState(null, '', '#' + identity + '-' + key)
     requestAnimationFrame(() => document.getElementById(key)?.scrollIntoView({ block: 'start' }))
   }
@@ -185,7 +239,7 @@ export function Answer({ row, live, identity }) {
       const top = viewport.getBoundingClientRect().top + 60
       let last = 'intro'
       for (const sec of root.current.querySelectorAll('section'))
-        if (sec.getBoundingClientRect().top <= top) last = sec.id
+        if (!sec.hidden && sec.getBoundingClientRect().top <= top) last = sec.id
       select(last)
     }
     viewport.addEventListener('scroll', scroll, { passive: true })
@@ -196,7 +250,7 @@ export function Answer({ row, live, identity }) {
       {sections.slice(1).map((s) => (
         <button
           key={s.id}
-          style={{ paddingLeft: s.level > 2 ? 20 : 10 }}
+          style={{ paddingLeft: 10 + 12 * s.ancestors.length }}
           aria-current={s.id === active ? 'location' : undefined}
           onClick={() => jump(s.id)}
         >
@@ -221,7 +275,7 @@ export function Answer({ row, live, identity }) {
           </>
         )}
         {sections.map((s) => (
-          <section key={s.id} id={s.id}>
+          <section key={s.id} id={s.id} hidden={s.ancestors.some((id) => fold[id])} data-level={s.level}>
             {s.label && (
               <div className="heading">
                 <Button
