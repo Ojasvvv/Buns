@@ -267,7 +267,7 @@ def search(subject):
     found = {}
     if hits:
         with ThreadPoolExecutor(max_workers=3) as pool:
-            for start in (0, 3, 6):
+            for start in range(0, min(len(hits), 12), 3):
                 for item in pool.map(fetch, hits[start : start + 3]):
                     if item:
                         found.setdefault(item["id"], item)

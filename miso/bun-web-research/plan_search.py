@@ -31,6 +31,7 @@ def lookup(query, images=False):
         )
     )
     sources = {}
+    summaries = []
     with OpenAI(
         base_url=ENDPOINT, api_key=route["api_key"], max_retries=0, timeout=20
     ) as client:
@@ -49,23 +50,39 @@ def lookup(query, images=False):
                 if event.type != "response.output_item.done":
                     continue
                 item = event.item
-                if not images and item.type == "message" and sources:
-                    for part in item.content:
-                        if part.type == "output_text":
-                            add_summaries(sources, part.text)
-                    break
+                if not images and item.type == "message":
+                    for part in getattr(item, "content", None) or []:
+                        text = getattr(part, "text", None)
+                        if getattr(part, "type", None) == "output_text" and isinstance(text, str):
+                            summaries.append(text)
+                    continue
                 if item.type != tool + "_call":
                     continue
                 if images:
-                    hits = json.loads(item.output)
-                    return [
-                        dict(url=h["url"], title=str(h.get("title") or query)[:180])
-                        for h in hits[:12]
-                        if isinstance(h, dict) and isinstance(h.get("url"), str)
-                    ]
-                for source in item.action.sources or []:
-                    if getattr(source, "url", None):
-                        sources[source.url] = {"url": source.url}
+                    try:
+                        hits = json.loads(getattr(item, "output", None))
+                    except (TypeError, ValueError):
+                        continue
+                    if not isinstance(hits, list):
+                        continue
+                    for hit in hits:
+                        if not isinstance(hit, dict):
+                            continue
+                        url = hit.get("url")
+                        if isinstance(url, str) and url and url not in sources:
+                            sources[url] = dict(url=url, title=str(hit.get("title") or query)[:180])
+                            if len(sources) == 12:
+                                return list(sources.values())
+                else:
+                    action = getattr(item, "action", None)
+                    for source in getattr(action, "sources", None) or []:
+                        url = getattr(source, "url", None)
+                        if isinstance(url, str) and url:
+                            sources.setdefault(url, {"url": url})
+    # A message may finish before its tool call. Only attach summaries
+    # after we know which URLs the search tool actually returned.
+    for summary in summaries:
+        add_summaries(sources, summary)
     return sorted(sources.values(), key=lambda h: not h.get("description"))[:12]
 
 

@@ -157,3 +157,11 @@ for results in ([], [dict(id="photo", title="Drive")]):
     assert settled["a"] == ("Related images" if results else "No images were available for this request.")
     assert settled.get("gallery", []) == results
 print("Image-only replies settle on both success and empty results")
+
+with (
+    patch.object(web, "plan_images", return_value=list(range(12))),
+    patch.object(web, "fetch_public", side_effect=lambda i: {"id": i} if i >= 9 else None),
+    patch.object(web, "wikimedia", return_value=[]) as fallback,
+):
+    assert [x["id"] for x in web.search("Gravity")] == [9, 10, 11]
+    fallback.assert_not_called()
