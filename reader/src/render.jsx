@@ -22,7 +22,7 @@ const md = {
         </Suspense>
       )
     return className || v.endsWith('\n') ? (
-      <Code files={[{ name: '', language: className?.replace('language-', ''), source: v.trimEnd() }]} />
+      <Code files={[{ name: '', language: className?.replace('language-', ''), source: v.replace(/\n$/, '') }]} />
     ) : (
       <code>{children}</code>
     )
@@ -43,10 +43,17 @@ const md = {
     ),
 }
 function normalizeMath(text) {
+  // Skip indented code, including literal TeX delimiters. A display equation
+  // may itself span several indented lines.
   return text
-    .replace(/^ *\$\$(.+?)\$\$ *$/gm, (_, s) => '$$\n' + s + '\n$$')
-    .replace(/\\\[([\s\S]{1,6000}?)\\\]/g, (_, s) => '\n$$\n' + s + '\n$$\n')
-    .replace(/\\\((.+?)\\\)/g, (_, s) => '$' + s + '$')
+    .replace(/^ {0,3}\$\$(.+?)\$\$ *$/gm, (_, s) => '$$\n' + s + '\n$$')
+    .replace(/^(?: {4}| {0,3}\t).*|\\\[([\s\S]{1,6000}?)\\\]/gm, (original, s) =>
+      s ? '\n$$\n' + s + '\n$$\n' : original)
+    .replace(/^(?! {4}| {0,3}\t).*$/gm, (line) => line
+      // A dollar before a number needs a closing delimiter. The dollar in
+      // the next price ($5 to $12) or formula ($5 and $x$) is an opener.
+      .replace(/(?<![\\$])\$(?=\d)(?![^$\n]*[^\s$]\$(?![\d$]))/g, () => '\\$')
+      .replace(/\\\((.+?)\\\)/g, (_, s) => '$' + s + '$'))
 }
 // Math delimiters in Markdown code spans are examples, not formulas. Only
 // a run of backticks of the same length closes the span.
@@ -215,7 +222,7 @@ function sectionize(blocks) {
   for (const b of blocks) {
     const m = b.type === 'markdown' && /^(#{1,5}) +([^\n]+)/.exec(b.text)
     if (m || b.type === 'heading') {
-      const label = m ? m[2] : b.text
+      const label = m ? m[2].replace(/[ \t]+#+[ \t]*$/, '').trim() : b.text
       groups.push({ label, level: m ? m[1].length : b.level || 2, id: 'part-' + b.key, items: [] })
       if (m && b.text.slice(m[0].length).trim()) {
         if (!fragments.has(b)) fragments.set(b, { ...b, text: b.text.slice(m[0].length) })
@@ -311,7 +318,7 @@ export function Answer({ row, live, identity }) {
                     components={{ ...md, p: ({ children }) => <>{children}</> }}
                     remarkPlugins={plugins}
                   >
-                    {s.label}
+                    {proseMath(s.label)}
                   </Markdown>,
                 )}
                 <Button

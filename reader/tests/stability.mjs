@@ -35,6 +35,27 @@ try {
   assert.equal(await page.evaluate(() => ops.includes('height')), false)
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark')
   assert.equal(await page.evaluate(() => ops.filter((x) => x === 'ready').length), 1)
+  const send = page.getByRole('button', { name: 'Send (Enter)' })
+  await send.waitFor()
+  await page.locator('textarea').fill('Third')
+  await page.locator('textarea').press('Enter')
+  await page.waitForFunction(() => data.turns.length === 3 && data.busy)
+  await page.evaluate(() => {
+    data.turns.at(-1).a = 'Here.## Example\n```pythondef hello():\n    pass\n```\n'
+    data.rev++
+  })
+  await page.getByRole('heading', { name: 'Example' }).waitFor()
+  await page.locator('article figure.code').waitFor()
+  await page.evaluate(() => {
+    window.liveCode = document.querySelector('article figure.code')
+    data.busy = false
+    data.rev++
+  })
+  await send.waitFor()
+  assert.equal(await page.evaluate(() => liveCode.isConnected), true)
+  assert.equal(await page.locator('article h2').innerText(), 'Example')
+  await page.getByRole('button', { name: 'Copy file' }).click()
+  assert.equal(await page.evaluate(() => copied), 'def hello():\n    pass')
   assert.deepEqual(errors, [])
   console.log('Follow-up kept dark mode and sent no panel resize requests')
 } finally {

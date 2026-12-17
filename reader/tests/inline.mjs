@@ -51,6 +51,49 @@ assert.equal(parser()('~~~~markdown\n```bun' + serialized + '```\n~~~~')[0].file
 assert.equal(parser()('{"v":1,"type":"table","rows":[]}')[0].type, 'markdown')
 console.log('Settled tables, compact fences, CRLF and literal examples passed')
 
+// The provider can return the exact whitespace-depleted stream as its final
+// answer. Keep the same structure and source lines at settlement and on reopen.
+for (const [joined, expected] of [
+  ['Short answer.## More\nDetails', 'Short answer.\n\n## More\nDetails'],
+  ['Steps:- **First** open it.', 'Steps:\n- **First** open it.'],
+  ['## Choices### First', '## Choices\n\n### First'],
+  ['```pythondef greet():\n    pass\n```', '```python\ndef greet():\n    pass\n```'],
+  ['```jsconst x = 1\n```', '```js\nconst x = 1\n```'],
+]) {
+  const p = parser()
+  for (let i = 1; i < joined.length; i++) p(joined.slice(0, i), true)
+  for (const rendered of [p(joined, true), p(joined), parser()(joined)])
+    assert.deepEqual(rendered, parser()(expected), joined)
+}
+for (const text of ['`Joined.## More`', '    Joined.## More', '$Joined.## More$', 'A number ### 3']) {
+  assert.equal(parser()(text)[0].text, text)
+}
+for (const outer of ['````', '~~~~', '````markdown', '`````']) {
+  const example = outer + '\n' + fenced(serialized) + outer.match(/^[`~]+/)[0]
+  assert.equal(parser()(example)[0].files[0].source, fenced(serialized).trimEnd())
+}
+for (const candidate of [math, JSON.stringify({ v: 1, type: 'equation_derivation', steps: [{ tex: 'x', why: 'Given' }] })]) {
+  const source = 'An explanation.\n\n' + candidate + '\n\nThe conclusion.'
+  const blocks = parser()(source)
+  assert.deepEqual(blocks.map(b => b.type), ['markdown', decode(candidate).type, 'markdown'])
+  assert.equal(blocks.at(-1).text.trim(), 'The conclusion.')
+  for (const example of ['    ' + candidate, '$$\n' + candidate + '\n$$', '\\[\n' + candidate + '\n\\]', '```json\n' + candidate + '\n```'])
+    assert.equal(parser()(example).some(b => b.type === decode(candidate).type), false)
+}
+for (const source of [math, serialized]) {
+  const partial = 'Here it is.\n' + source.slice(0, -4)
+  assert.equal(parser()(partial, true).at(-1).type, 'pending')
+}
+for (const version of ['bun', 'bun-v1']) {
+  for (const suffix of ['followed by prose.', 'अगला चरण', '**Key point**']) {
+    const joined = '```' + version + '\n' + serialized + '\n``` ' + suffix
+    const blocks = parser()(joined)
+    assert.deepEqual(blocks.map(b => b.type), ['table', 'markdown'])
+    assert.equal(blocks[1].text.trim(), suffix)
+  }
+}
+console.log('Joined structural boundaries, nested examples and inline derivations passed')
+
 for (const version of ['bun', 'bun-v1']) {
   const raw = 'Compare these.```' + version + serialized + '```' + suffix
   for (const live of [true, false]) {
@@ -86,6 +129,8 @@ const examples = [
   mixedTable, fenced(mixedTable).trimEnd(), '$$\nx+y\n$$',
   '```json\n' + mixedTable + '\n```', '```js\nlet n=1\n```', '### Three',
   '🚰 café', 'text.```bun' + mixedTable + '```',
+  math, 'First.## Next', 'Steps:- **First** check.', '```jsconst a = 1\n```',
+  '````\n' + fenced(mixedTable) + '````', 'Price $5 to $9', 'The formula $x^2$',
 ]
 let seed = 5109
 function randomWord() {
@@ -98,7 +143,8 @@ for (let n = 0; n < 500; n++) {
     .join(n % 2 ? '\n\n' : '\r\n')
   const incremental = parser()
   for (let end = 1; end < raw.length; end += randomWord() % 17 + 1) {
-    incremental(raw.slice(0, end), true)
+    const prefix = raw.slice(0, end)
+    assert.deepEqual(incremental(prefix, true), parser()(prefix, true), 'Mixed prefix ' + n + '/' + end)
     states++
   }
   assert.deepEqual(incremental(raw, false), parser()(raw), 'Mixed stream ' + n)

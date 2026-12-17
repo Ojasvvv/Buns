@@ -265,6 +265,10 @@ function completeBlock(body) {
     return null
   }
 }
+function standalone(body) {
+  const obj = completeBlock(mathFields(body))
+  return obj && ['table', 'math', 'equation_derivation'].includes(obj.type)
+}
 function fence(lang, name, body, done, live) {
   if (lang === 'bun' || lang === 'bun-v1') {
     if (!done && live) {
@@ -319,17 +323,7 @@ export function parser() {
           issue: 'Large answer. Use Copy answer to get the complete source.',
         },
       ]
-    // Recover an unfenced leading Bun math line without consuming later prose.
-    // Explicit JSON code examples still go through the ordinary code renderer.
-    if (/^\s*\{\s*"v"\s*:\s*1\s*,\s*"type"\s*:\s*"(math|equation_derivation)"/.test(raw)) {
-      const newline = raw.indexOf('\n', raw.indexOf('{'))
-      const line = newline < 0 ? raw : raw.slice(0, newline)
-      if (line.length <= 120000 && (line.trimEnd().endsWith('}') || newline < 0)) {
-        if (live && !line.trimEnd().endsWith('}')) return [{ key: 0, type: 'pending' }]
-        raw = '```bun\n' + line + '\n```' + raw.slice(line.length)
-      }
-    }
-    raw = boundaries(raw, live, completeBlock)
+    raw = boundaries(raw, live, standalone)
     if (!raw.startsWith(last)) {
       cursor = 0
       frozen = []
@@ -374,7 +368,7 @@ export function parser() {
       let skip = start[0].length
       const [name, ...rest] = start[2].trim().split(/\s+/)
       let tag = name.toLowerCase()
-      if (!tag && tail.slice(skip).startsWith('```bun\n')) {
+      if (!tag && start[1] === '```' && tail.slice(skip).startsWith('```bun\n')) {
         skip += 7
         tag = 'bun'
       }
@@ -383,8 +377,10 @@ export function parser() {
         '^ {0,3}' + start[1][0] + '{' + start[1].length + ',}[ \\t]*(?:\\n|$)',
         'm',
       ).exec(rem)
-      if (tag === 'bun') {
-        const loose = /^```(?= [A-Z])/m.exec(rem)
+      if ((tag === 'bun' || tag === 'bun-v1') && start[1] === '```') {
+        // Whitespace-only deltas can disappear between the closing marker
+        // and the next sentence, regardless of its language or capitalization.
+        const loose = /^```(?=[ \t]+\S)/m.exec(rem)
         if (loose && (!close || loose.index < close.index)) {
           close = loose
           close.loose = true
