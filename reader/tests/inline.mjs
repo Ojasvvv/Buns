@@ -60,3 +60,47 @@ for (const version of ['bun', 'bun-v1']) {
     assert.equal(blocks[2].text.trim(), suffix.trim())
   }
 }
+
+// Recover complete objects between paragraphs without touching code examples.
+const pair = ['## Compare', serialized, 'More detail', serialized, 'End'].join('\n\n')
+for (const size of [1, 2, 7, 24, 100]) {
+  const incremental = parser()
+  for (let i = 0; i < pair.length; i += size) incremental(pair.slice(0, i), true)
+  const blocks = incremental(pair, false)
+  assert.equal(blocks.filter(b => b.type === 'table').length, 2)
+  assert.deepEqual(blocks, parser()(pair))
+  assert.equal(blocks.at(-1).text.trim(), 'End')
+}
+for (const code of ['```json', '~~~~json', '````markdown']) {
+  const example = 'Literal example\n' + code + '\n' + serialized + '\n' + code.match(/^[`~]+/)[0]
+  assert.equal(parser()(example).at(-1).files[0].source, serialized)
+}
+assert.equal(parser()('    ' + serialized)[0].type, 'markdown')
+assert.equal(parser()('$$\n' + serialized + '\n$$')[0].type, 'markdown')
+
+// Repeatable chunk boundaries, including splits inside Unicode and CRLF pairs.
+// The settled result must match a fresh parse of the same message.
+const mixedTable = JSON.stringify({ ...table, rows: [['water', '💧']] })
+const examples = [
+  '## One', 'Text.', '\n', '- **test**', '| A | B |\n|---|---|\n| 1 | 2 |',
+  mixedTable, fenced(mixedTable).trimEnd(), '$$\nx+y\n$$',
+  '```json\n' + mixedTable + '\n```', '```js\nlet n=1\n```', '### Three',
+  '🚰 café', 'text.```bun' + mixedTable + '```',
+]
+let seed = 5109
+function randomWord() {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+  return seed
+}
+let states = 0
+for (let n = 0; n < 500; n++) {
+  const raw = Array.from({ length: 2 + randomWord() % 6 }, () => examples[randomWord() % examples.length])
+    .join(n % 2 ? '\n\n' : '\r\n')
+  const incremental = parser()
+  for (let end = 1; end < raw.length; end += randomWord() % 17 + 1) {
+    incremental(raw.slice(0, end), true)
+    states++
+  }
+  assert.deepEqual(incremental(raw, false), parser()(raw), 'Mixed stream ' + n)
+}
+console.log(states, 'intermediate states and 500 mixed settlements passed')

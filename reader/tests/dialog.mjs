@@ -50,3 +50,26 @@ for (const source of ['selection', 'screen']) {
     await browser.close()
   }
 }
+
+const commands = await browserPage([{ id: 'one', q: 'Example', a: 'Copy this' }])
+try {
+  const p = commands.page
+  p.setDefaultTimeout(3500)
+  const input = p.locator('textarea')
+  await p.locator('.question').waitFor()
+  await input.fill('/stop')
+  await input.press('Enter')
+  assert.equal(await p.evaluate(() => ops.includes('askRich')), false)
+  await p.evaluate(() => { data.busy = true; data.rev++ })
+  await p.getByRole('button', {name: 'Stop', exact: true}).waitFor()
+  await input.fill('/copy')
+  await input.press('Enter')
+  await p.waitForFunction(() => window.copied === 'Copy this')
+  await input.fill('/stop')
+  await input.press('Enter')
+  await p.waitForFunction(() => !data.busy)
+  assert.equal(await p.evaluate(() => ops.filter(o => o === 'stop').length), 1)
+  assert.deepEqual(commands.errors, [])
+} finally {
+  await commands.browser.close()
+}

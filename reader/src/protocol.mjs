@@ -319,13 +319,6 @@ export function parser() {
           issue: 'Large answer. Use Copy answer to get the complete source.',
         },
       ]
-    // A leading complete v1 table is sometimes returned without its fence.
-    if (/^\s*\{\s*"v"\s*:\s*1\s*,\s*"type"\s*:\s*"table"/.test(raw)) {
-      const end = raw.indexOf('\n', raw.indexOf('{'))
-      const line = end < 0 ? raw : raw.slice(0, end)
-      if (line.trimEnd().endsWith('}') && completeBlock(line)?.type === 'table')
-        raw = '```bun\n' + line + '\n```' + raw.slice(line.length)
-    }
     // Recover an unfenced leading Bun math line without consuming later prose.
     // Explicit JSON code examples still go through the ordinary code renderer.
     if (/^\s*\{\s*"v"\s*:\s*1\s*,\s*"type"\s*:\s*"(math|equation_derivation)"/.test(raw)) {
@@ -336,7 +329,7 @@ export function parser() {
         raw = '```bun\n' + line + '\n```' + raw.slice(line.length)
       }
     }
-    raw = boundaries(raw, live)
+    raw = boundaries(raw, live, completeBlock)
     if (!raw.startsWith(last)) {
       cursor = 0
       frozen = []

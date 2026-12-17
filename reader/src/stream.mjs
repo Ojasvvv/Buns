@@ -1,8 +1,8 @@
 // Hermes can omit whitespace-only deltas. Only infer boundaries with structural
 // evidence. Never run prose substitutions inside code, inline literals or math.
-export function boundaries(raw, live) {
+export function boundaries(raw, live, completeBlock) {
   if (raw.includes('\r')) raw = raw.replace(/\r\n?/g, '\n')
-  if (!live && !raw.includes('```bun') && !/---#{1,5} |[:.!?]\s*\d+\. \*\*/.test(raw)) return raw
+  if (!live && !raw.includes('"table"') && !raw.includes('```bun') && !/---#{1,5} |[:.!?]\s*\d+\. \*\*/.test(raw)) return raw
   let fence = '',
     math = false
   const lines = []
@@ -33,6 +33,13 @@ export function boundaries(raw, live) {
     if (line.trim() === '$$') math = !math
     if (math) {
       lines.push(line)
+      continue
+    }
+    // Some replies put a complete table on a line between paragraphs.
+    // Only promote validated objects outside code and display math.
+    if (/^ {0,3}\{/.test(line) && line.includes('"table"') && line.trimEnd().endsWith('}')
+        && completeBlock?.(line)?.type === 'table') {
+      lines.push('```bun', line, '```')
       continue
     }
     if (/^[^`]+```bun(?:-v1)?(?:\{|$)/.test(line) && !/^ {4}/.test(line)) {

@@ -362,17 +362,30 @@ function App() {
     if (!lock) area.current?.focus()
   }, [lock])
   function send() {
+    if (lock) return
+    if (text.trim() === '/stop') {
+      edit('')
+      if (busy) action('stop')
+      else warn('No reply is running.')
+      return
+    }
+    if (text.trim() === '/copy') {
+      if (!row?.a) return warn('There is no answer to copy yet.')
+      warn('')
+      host('copy', row.a).catch(e => warn(e.message))
+      edit('')
+      return
+    }
+    if (['/resume', '/history'].includes(text.trim())) {
+      page(n - 1)
+      edit('')
+      return
+    }
+    if (busy && text.trim() === '/new') {
+      warn('Stop the current reply or wait for it to finish, then press Enter to start a new chat.')
+      return
+    }
     if (!ready) return
-    if (!files.length && text.trim() === '/copy') {
-      host('copy', row?.a || '')
-      edit('')
-      return
-    }
-    if (!files.length && ['/resume', '/history'].includes(text.trim())) {
-      select(null)
-      edit('')
-      return
-    }
     if (text.trim() === '/new') {
       action('new', '', true)
       return
@@ -590,19 +603,6 @@ function App() {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault()
                     send()
-                  }
-                }}
-                onKeyDownCapture={(e) => {
-                  if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || !busy) return
-                  if (text.trim() === '/new') {
-                    e.preventDefault()
-                    warn('Stop the current reply or wait for it to finish, then press Enter to start a new chat.')
-                  }
-                  if (text.trim() === '/stop') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    edit('')
-                    action('stop')
                   }
                 }}
                 placeholder={row ? 'Ask a follow-up…' : 'Ask Bun…'}
