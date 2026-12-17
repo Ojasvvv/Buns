@@ -42,8 +42,8 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
     bridge, "FILE", Path(tmp) / "session.json"
 ), patch.object(media, "ROOT", Path(tmp)), patch.object(threading, "Thread") as thread:
     instance = app()
-    uid = "a" * 64
-    media.location(uid).write_bytes(b"fixture")
+    sample = Path(__file__).with_name("code0.png").read_bytes()
+    uid = media.ingest_bytes(sample)
     instance.drafts.add(uid)
     instance.state["busy"] = True
     assert request(instance, "askRich", text="pending", images=[uid])["busy"]
@@ -57,6 +57,11 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
         display.assert_not_called()
     assert "notice" in request(instance, "askRich", text="a" * 12001, images=[uid])
     assert uid in instance.drafts
+    media.location(uid).write_bytes(b"incomplete")
+    rejected = request(instance, "askRich", text="Check all", images=[uid])
+    assert "notice" in rejected and uid in instance.drafts
+    assert not instance.state["busy"] and not instance.state["turns"]
+    assert media.ingest_bytes(sample) == uid
     row = request(instance, "askRich", text="Describe", images=[uid], screen=True)["turns"][-1]
     assert row["screen"] and uid not in instance.drafts
     assert "sid" not in request(instance, "state")

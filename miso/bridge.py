@@ -500,10 +500,10 @@ class Bridge(dbus.service.Object):
                                 "notice": "Answer the pending clarification with text first."
                             }
                         )
-                    for uid in images:
-                        p = media.location(uid)
-                        if not p.is_file() or p.is_symlink():
-                            raise ValueError()
+                    # Detect an incomplete cache entry before accepting the
+                    # question and clearing its draft. The worker checks again.
+                    for uid in dict.fromkeys(images):
+                        media.image_bytes(uid)
                     text = data["text"]
                     if not isinstance(text, str) or not text.strip():
                         raise ValueError()
@@ -520,11 +520,23 @@ class Bridge(dbus.service.Object):
                         "busy": True,
                     }
                 )
-            if op == "stop" and st["busy"]:
+            if op == "stop" and st["busy"] and not self.cancel:
                 self.cancel = True
                 st["status"] = "Stopping"
-                if self.proc and self.proc.poll() is None:
-                    self.proc.send_signal(signal.SIGINT)
+                self.notify_change()
+                worker = self.proc
+                if worker and worker.poll() is None:
+                    worker.send_signal(signal.SIGINT)
+
+                    def stop_unresponsive():
+                        # Never interrupt a replacement process or the shared gateway.
+                        with self.lock:
+                            if self.cancel and self.proc is worker and worker.poll() is None:
+                                self.forced_stop = True
+                                worker.kill()
+                        return False
+
+                    GLib.timeout_add(5000, stop_unresponsive)
             elif op == "new" and not st["busy"]:
                 ready = st.get("ready", 0)
                 st = fresh()
@@ -624,6 +636,7 @@ class Bridge(dbus.service.Object):
         result = None
         question = ""
         requested_images = False
+        self.forced_stop = False
         next_checkpoint = 0
         try:
             until = time.monotonic() + min(60, s.get("ready", 0) - time.time())
@@ -660,7 +673,9 @@ class Bridge(dbus.service.Object):
                 if not isinstance(msg, dict):
                     continue
                 with self.lock:
-                    if msg.get("image_query") and not requested_images and not self.cancel:
+                    if self.cancel:
+                        continue
+                    if msg.get("image_query") and not requested_images:
                         requested_images = True
                         row["imageStatus"] = "loading"
                         threading.Thread(
@@ -699,10 +714,14 @@ class Bridge(dbus.service.Object):
                 )
                 result.setdefault("answer", "")
                 partial = row["a"]
-                if question:
+                if self.cancel or result["code"] == 130:
+                    if question:
+                        s["pid"] = ""
+                    notice = ("Bun disconnected. Check Hermes for tasks still running."
+                              if self.forced_stop else "Stopped.")
+                    row.update(a=notice, error=True)
+                elif question:
                     row.update(a=question)
-                elif self.cancel or result["code"] == 130:
-                    row.update(a="Stopped.", error=True)
                 else:
                     row.update(
                         a=result["answer"] or row["a"] or (

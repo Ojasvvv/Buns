@@ -85,7 +85,7 @@ git status -sb
 
 The browser harness uses a test WebChannel and uses Playwright’s matching Chromium shell. Set BUN_TEST_CHROMIUM to an absolute executable path to override it. Check tests/shots.mjs if discovery fails. Run individual scripts from reader, for example `node tests/stability.mjs`. Python tests cover media, quick inputs and voice with fixtures. They do not record the real microphone.
 
-The clean checkout passed all 13 reader scripts and seven Python checks. A nested KDE session exercised KRunner with the real bridge and a synthetic worker. The installed Overview panel, bridge and research skill differ from this checkout. Regenerate both QML targets and review the differences before deploying. Recheck physical shortcuts, native focus, provider timing and microphone release separately.
+The clean checkout passed all 13 reader scripts and eight Python checks. A nested KDE session exercised KRunner with the real bridge and a synthetic worker. The installed Overview panel, bridge and research skill differ from this checkout. Regenerate both QML targets and review the differences before deploying. Recheck physical shortcuts, native focus, provider timing and microphone release separately.
 
 ## Host layout and safe updates
 
@@ -139,6 +139,7 @@ Deploy reviewed generated files to their respective destinations only. Update th
 
 - Missing row or broken popup after a Plasma update? Compare the system Milou template and qmldir, check the service drop-in and look for QML errors in `journalctl --user -u plasma-krunner.service -b -n 80`. A blank web view also warrants checking the build output and relative URL.
 - Interrupted chat? The bridge saves the first streamed text and updates the saved copy on new text at most once every two seconds until completion. A restart can lose the latest unsaved text. Check completed Hermes actions before retrying. If the session JSON cannot be decoded or its turn structure is invalid, the bridge preserves the original alongside it as `miso-session.<id>.bak`. Treat these backups as private chat history.
+- Stopping a turn sends an interrupt to that turn’s worker. If it still hasn’t exited five seconds later, Bun disconnects the worker and preserves the visible text. Check Hermes for outstanding actions before submitting again.
 - Stalled answer? Check `journalctl --user -u krunner-miso.service -b -n 80`, daily gateway readiness, worker exit, BrowserOS availability and provider timing. Logs can contain user content. Redact before sharing. Distinguish capture time, gateway admission, first visible text and completion. Investigate repeated vision calls before changing models.
 - Unexpected session or old reply? Check the bridge's sid, rotate decision and reported model context locally. Inspect the WebChannel session counter and expired callbacks. Avoid logging actual questions or answers.
 - Next verification priorities are the Overview panel difference, real Copilot release on this keyboard, cold and warm starts and real shortcut regression tests after KDE upgrades. Use a synthetic screen and separate history for provider tests. The sibling work directory on the original host contains local test harnesses under toptest, quick and imagefast. Review paths and side effects before reuse. These are private scratch files outside Git.

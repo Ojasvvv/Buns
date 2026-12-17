@@ -45,3 +45,35 @@ with tempfile.TemporaryDirectory() as tmp:
     print(
         "Image formats, permissions, size, magic, traversal, mutation and count checks passed"
     )
+
+with tempfile.TemporaryDirectory() as tmp:
+    media.ROOT = Path(tmp)
+    fixtures = []
+    for orientation in range(1, 9):
+        src = Image.new("RGB", (90, 40), "red")
+        src.paste("blue", (0, 0, 45, 40))
+        exif = Image.Exif()
+        exif[274] = orientation
+        buf = io.BytesIO()
+        src.save(buf, "JPEG", exif=exif)
+        uid = media.ingest_bytes(buf.getvalue())
+        fixtures.append(uid)
+        with Image.open(io.BytesIO(media.image_bytes(uid))) as out:
+            assert out.size == ((40, 90) if orientation > 4 else (90, 40))
+            red, _, blue = out.getpixel((5, 5))
+            assert (blue > red) == (orientation in (1, 4, 5, 6)), orientation
+            assert 274 not in out.getexif()
+
+    for mode in ("RGBA", "LA"):
+        buf = io.BytesIO()
+        Image.new(mode, (20, 20), 0).save(buf, "PNG")
+        uid = media.ingest_bytes(buf.getvalue())
+        with Image.open(io.BytesIO(media.image_bytes(uid))) as out:
+            assert min(out.getpixel((10, 10))) > 245
+    assert list(media.attachments(fixtures[:4])) == [media.image_bytes(i) for i in fixtures[:4]]
+    anim = io.BytesIO()
+    Image.new("RGB", (10, 10), "red").save(
+        anim, "PNG", save_all=True, append_images=[Image.new("RGB", (10, 10), "blue")]
+    )
+    fail(media.ingest_bytes, anim.getvalue())
+    print("Eight EXIF orientations, alpha backgrounds, four-image ordering and animated PNG passed")
