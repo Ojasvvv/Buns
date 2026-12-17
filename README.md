@@ -24,7 +24,7 @@ The video shows this workflow in a separate KDE session with a sample article an
 | Read a long answer | **F11** expands the popup. Use **Copy answer** to get the original text. |
 | Return to search | **Esc** leaves chat. Type `??` in KRunner to resume. |
 | Start fresh | Send `/new` after the current reply finishes or stop it first. |
-| Ask by voice | On the configured host, hold **Copilot+Space** and release to send. Handy transcribes locally. The binding depends on your keyboard. |
+| Ask by voice | On the configured host, hold **Copilot+Space** and release to send. Press **Esc** to cancel while recording or transcribing. Handy transcribes locally. The binding depends on your keyboard. |
 
 ## What goes where
 

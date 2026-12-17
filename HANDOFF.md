@@ -19,7 +19,7 @@ Updated 18 December 2026 for Fedora KDE Plasma 6 on Wayland. The GitHub project 
 | Ask Bun about text | Read the primary selection once and submit an explanation. With no selection, show a notice. This is distinct from the regular clipboard. |
 | Ask Bun about screen | Hide KRunner, capture the current monitor once, restore the popup and send the image immediately. Test for accidental capture of KRunner on slower compositors. |
 | Paste | Ctrl+V accepts images. Ctrl+Shift+V or the paste icon prefers the image when text is also offered. Review the draft and press Enter. A pending image should stay with the right-aligned user message without flashing old history. |
-| Copilot + Space | The host shortcut is BunHandy, mapped to Meta+Shift+Space. Hold to talk and release to send. Test speech, silence, key repeat, cancellation and a second recording. Hardware mappings can differ. |
+| Copilot + Space | The host shortcut is BunHandy, mapped to Meta+Shift+Space. Hold to talk and release to send. Press Esc during capture or transcription to cancel. With the modifiers down, KWin handles Meta+Shift+Esc through disableInputCapture. Bun listens for that action without remapping it. Test key repeat, cancellation and a second recording. Hardware mappings can differ. |
 | In chat | Enter sends, Shift+Enter inserts a line break, F11 expands, arrows browse replies, copy works for answers and code. Esc returns to search. Closing preserves conversation. Type `??` to resume or `/new` to start over. Check a dark-theme follow-up and a long stream for flicker. |
 | Overview | The custom desktopoverview effect hands chat to KRunner and dismisses itself. Keep Qt WebEngine out of KWin. The two quick actions belong to the KRunner search surface. |
 

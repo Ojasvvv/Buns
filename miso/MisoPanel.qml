@@ -160,6 +160,11 @@ FocusScope {
         service("voiceResult",token,raw=>{
             if(voiceToken!==token)return
             const result=JSON.parse(raw)
+            if(result.cancelled){
+                endVoice()
+                if(field)field.forceActiveFocus()
+                return
+            }
             if(result.waiting){
                 if(result.transcribing)finishRecording()
                 retryVoice.restart()

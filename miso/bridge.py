@@ -160,11 +160,12 @@ class Bridge(dbus.service.Object):
         self.seen = 0
         self.pending = 0
         self.voice = None
-        bus.add_signal_receiver(
-            self.shortcut_event, dbus_interface="org.kde.kglobalaccel.Component",
-            bus_name="org.kde.kglobalaccel", path="/component/kwin",
-            member_keyword="event", arg1="BunHandy",
-        )
+        for shortcut in ("BunHandy", "disableInputCapture"):
+            bus.add_signal_receiver(
+                self.shortcut_event, dbus_interface="org.kde.kglobalaccel.Component",
+                bus_name="org.kde.kglobalaccel", path="/component/kwin",
+                member_keyword="event", arg1=shortcut,
+            )
         self.capturing = False
         self.drafts = set()
         self.reported = None
@@ -260,9 +261,16 @@ class Bridge(dbus.service.Object):
         threading.Thread(target=collect, daemon=True).start()
 
     def shortcut_event(self, component, shortcut, timestamp, event=None):
-        # KWin can generate release/press pairs during auto-repeat.
         voice = self.voice
-        if not voice or voice.stop.is_set() or shortcut != "BunHandy":
+        if not voice:
+            return
+        # With Meta+Shift still held, KWin consumes Escape for its own
+        # cancellation action. Honor that action even during transcription.
+        if shortcut == "disableInputCapture" and event == "globalShortcutPressed":
+            voice.cancel()
+            return
+        # KWin can generate release/press pairs during auto-repeat.
+        if voice.stop.is_set() or shortcut != "BunHandy":
             return
         if voice.release_id:
             GLib.source_remove(voice.release_id)
@@ -452,16 +460,22 @@ class Bridge(dbus.service.Object):
                     voice.cancel()
                     self.voice = None
                     return '{"expired":true}'
-                if op == "claimVoice" and not voice.claimed:
-                    voice.claimed = True
-                    if not voice.stop.is_set():
-                        voice.deadline = time.monotonic() + 90
+                if op == "claimVoice":
+                    if not voice.claimed:
+                        voice.claimed = True
+                        if not voice.stop.is_set():
+                            voice.deadline = time.monotonic() + 90
                     return '{"ok":true}'
                 if not voice.claimed:
                     return '{"expired":true}'
                 if op == "voiceRelease":
                     voice.finish()
                     return "{}"
+                # Only voiceResult consumes the outcome. Release and
+                # duplicate handoff callbacks ignore the transcript.
+                if voice.cancelled:
+                    self.voice = None
+                    return '{"cancelled":true}'
                 if voice.result is None:
                     return json.dumps(dict(waiting=True, transcribing=voice.stop.is_set()))
                 self.voice = None
