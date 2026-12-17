@@ -24,6 +24,8 @@ try {
   await page.locator('dialog[open] img').waitFor()
   assert.equal(await page.locator('dialog a').getAttribute('href'), 'https://example.org/Leaf.jpg')
   assert.match(await page.locator('dialog a').innerText(), /example.org/)
+  await page.keyboard.press('Alt+ArrowLeft')
+  assert.equal(await page.locator('.question').innerText(), 'Explain photosynthesis')
   await page.keyboard.press('Escape')
   await page.locator('dialog').waitFor({ state: 'hidden' })
   await page.locator('header button[aria-label^="Previous"]').click()

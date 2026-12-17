@@ -96,6 +96,7 @@ function App() {
     bar = useRef(),
     gallery = useRef(),
     queue = useRef(Promise.resolve()),
+    reading = useRef(new Set()),
     wake = useRef(null),
     revision = useRef(''),
     pending = useRef(false)
@@ -104,7 +105,8 @@ function App() {
     drafting = files.length > 0 && selected == null && !outgoing,
     i = drafting || outgoing ? n : selected == null ? n - 1 : Math.min(n - 1, selected),
     row = outgoing || turns[i],
-    latest = i >= n - 1 && !(files.length && selected != null)
+    latest = i >= n - 1,
+    canAdvance = !outgoing && (i < n - 1 || (files.length > 0 && !drafting))
   const [systemTheme, setSystemTheme] = useState(null)
   const theme =
       mode || systemTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
@@ -223,6 +225,7 @@ function App() {
   }
   useEffect(() => {
     const handler = (e) => {
+      if (document.querySelector('dialog[open]')) return
       if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault()
         page(i + (e.key === 'ArrowLeft' ? -1 : 1))
@@ -233,9 +236,10 @@ function App() {
       }
       if (e.ctrlKey && e.key === 'o') {
         e.preventDefault()
+        if (lock || files.length >= 4) return
         picker.current.click()
       }
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
+      if (e.key === 'Escape') {
         e.preventDefault()
         host('leave')
       }
@@ -254,22 +258,29 @@ function App() {
     set((old) => old.map((x) => (x.key === key ? { ...x, ...delta } : x)))
   }
   function prepare(key, f) {
+    reading.current.add(key)
+    const wanted = () => area.current?.isConnected && reading.current.has(key)
     patch(key, { error: '', progress: 1 })
     queue.current = queue.current.then(async () => {
       try {
+        if (!wanted()) return
         if (!['image/png', 'image/jpeg', 'image/webp'].includes(f.type) || f.size > 8388608 || !f.size)
           throw Error('Use PNG, JPEG or WebP up to 8 MiB.')
         const data = await fileData(f, (p) => patch(key, { progress: p }))
+        if (!wanted()) return
         patch(key, { progress: 85 })
         const { id, preview } = await host('ingest', data)
         rememberThumb(id, preview)
         patch(key, { id, progress: 100 })
       } catch (e) {
-        patch(key, { error: e.message })
+        if (wanted()) patch(key, { error: e.message })
+      } finally {
+        reading.current.delete(key)
       }
     })
   }
   function attach(list) {
+    if (!list.length || lock) return
     const entries = Array.from(list)
       .slice(0, 4 - files.length)
       .map((f) => ({ key: crypto.randomUUID(), file: f, name: f.name, progress: 0 }))
@@ -296,7 +307,10 @@ function App() {
             icon={X}
             name={'Remove ' + f.name}
             disabled={lock}
-            onClick={() => set((old) => old.filter((x) => x.key !== f.key))}
+            onClick={() => {
+              reading.current.delete(f.key)
+              set((old) => old.filter((x) => x.key !== f.key))
+            }}
           />
         </div>
       ))}
@@ -322,10 +336,15 @@ function App() {
         revision.current = s.rev || ''
       }
       if (clear) {
+        reading.current.clear()
         edit('')
         set([])
       }
-      select(null)
+      // A retry uses the old question. Keep the independent draft reachable
+      // one step to the right without hiding the new reply behind it.
+      if (!clear && files.length && s.turns?.length && (op === 'askRich' || op === 'stop'))
+        select(s.turns.length - 1)
+      else select(null)
       ask(false)
     } catch (e) {
       warn(e.message)
@@ -398,7 +417,7 @@ function App() {
             <Button
               name="Next reply (Alt+Right)"
               icon={ChevronRight}
-              disabled={latest}
+              disabled={!canAdvance}
               onClick={() => page(i + 1)}
             />
           </span>

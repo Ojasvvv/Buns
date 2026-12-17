@@ -50,3 +50,13 @@ assert.equal(parser()('```json\n' + serialized + '\n```')[0].type, 'code')
 assert.equal(parser()('~~~~markdown\n```bun' + serialized + '```\n~~~~')[0].files[0].source, '```bun' + serialized + '```')
 assert.equal(parser()('{"v":1,"type":"table","rows":[]}')[0].type, 'markdown')
 console.log('Settled tables, compact fences, CRLF and literal examples passed')
+
+for (const version of ['bun', 'bun-v1']) {
+  const raw = 'Compare these.```' + version + serialized + '```' + suffix
+  for (const live of [true, false]) {
+    const blocks = parser()(raw, live)
+    assert.deepEqual(blocks.map(b => b.type), ['markdown', 'table', 'markdown'])
+    assert.equal(blocks[0].text.trim(), 'Compare these.')
+    assert.equal(blocks[2].text.trim(), suffix.trim())
+  }
+}

@@ -35,8 +35,8 @@ export function boundaries(raw, live) {
       lines.push(line)
       continue
     }
-    if (live && /[^`]```bun(?:\{|$)/.test(line) && !line.trimStart().startsWith('```')) {
-      const at = line.lastIndexOf('```bun')
+    if (/^[^`]+```bun(?:-v1)?(?:\{|$)/.test(line) && !/^ {4}/.test(line)) {
+      const at = line.indexOf('```bun')
       lines.push(prose(line.slice(0, at)), '')
       line = line.slice(at)
     }
