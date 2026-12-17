@@ -40,3 +40,29 @@ try {
 } finally {
   await browser.close()
 }
+
+const history = await browserPage(Array.from({ length: 60 }, (_, i) => ({
+  id: 'turn-' + i, q: 'Question ' + i, a: 'Reply ' + i,
+})))
+try {
+  const p = history.page
+  p.setDefaultTimeout(3500)
+  await p.locator('.question').waitFor()
+  await p.keyboard.press('Alt+ArrowLeft')
+  await p.getByText('Question 58', { exact: true }).waitFor()
+  await p.evaluate(() => {
+    data.turns.shift()
+    data.turns.push({ id: 'turn-60', q: 'Question 60', a: 'New reply' })
+    data.rev++
+    data.used = 65000
+  })
+  await p.getByText('49.6% context').waitFor()
+  assert.equal(await p.locator('.question').innerText(), 'Question 58')
+  await p.keyboard.press('Alt+ArrowRight')
+  assert.equal(await p.locator('.question').innerText(), 'Question 59')
+  await p.keyboard.press('Alt+ArrowRight')
+  assert.equal(await p.locator('.question').innerText(), 'Question 60')
+  assert.deepEqual(history.errors, [])
+} finally {
+  await history.browser.close()
+}

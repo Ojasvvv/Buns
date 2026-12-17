@@ -46,4 +46,15 @@ class PublicText:
                     break
             else:
                 self.visible = True
-                return start
+                # Preserve Markdown indentation, even when whitespace and the
+                # first token arrive separately. Drop blank envelope lines.
+                return self.prefix.lstrip("\r\n")
+
+    def finish(self):
+        """Release ambiguous punctuation only after the stream has ended."""
+        if self.visible or self.end:
+            return ""
+        literal = self.prefix.strip()
+        if literal.startswith("<") or literal in ("[", "[["):
+            return literal
+        return ""

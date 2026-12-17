@@ -102,8 +102,11 @@ function App() {
     pending = useRef(false)
   const { turns, busy, status, used, limit } = state,
     n = turns.length,
+    // Stable IDs survive the bridge trimming the oldest turn. Legacy rows
+    // without IDs still use their original numeric position.
+    position = typeof selected === 'string' ? turns.findIndex(t => t.id === selected) : selected,
     drafting = files.length > 0 && selected == null && !outgoing,
-    i = drafting || outgoing ? n : selected == null ? n - 1 : Math.min(n - 1, selected),
+    i = drafting || outgoing ? n : position == null || position < 0 ? n - 1 : Math.min(n - 1, position),
     row = outgoing || turns[i],
     latest = i >= n - 1,
     canAdvance = !outgoing && (i < n - 1 || (files.length > 0 && !drafting))
@@ -198,10 +201,10 @@ function App() {
             if (pos < 0) warn('That reply is no longer in history.')
             else {
               history.replaceState(null, '', '#' + s.anchor)
-              select(pos)
+              select(s.turns[pos].id || pos)
             }
           }
-          if (s.launch) select(s.launch.position)
+          if (s.launch) select(s.turns[s.launch.position]?.id || s.launch.position)
         } else if (s.busy) delay = (await window.bunReady).waitForChanges ? 0 : 110
       } catch (e) {
         warn(e.message)
@@ -221,7 +224,7 @@ function App() {
   function page(j) {
     if (outgoing) return
     if (files.length && j === n) select(null)
-    else if (j >= 0 && j < n) select(j === n - 1 && !files.length ? null : j)
+    else if (j >= 0 && j < n) select(j === n - 1 && !files.length ? null : turns[j].id || j)
   }
   useEffect(() => {
     const handler = (e) => {
@@ -343,7 +346,7 @@ function App() {
       // A retry uses the old question. Keep the independent draft reachable
       // one step to the right without hiding the new reply behind it.
       if (!clear && files.length && s.turns?.length && (op === 'askRich' || op === 'stop'))
-        select(s.turns.length - 1)
+        select(s.turns.at(-1).id || s.turns.length - 1)
       else select(null)
       ask(false)
     } catch (e) {

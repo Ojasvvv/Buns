@@ -42,11 +42,30 @@ const md = {
       <span>{children}</span>
     ),
 }
-function Prose({ text }) {
-  const src = text
+function normalizeMath(text) {
+  return text
     .replace(/^ *\$\$(.+?)\$\$ *$/gm, (_, s) => '$$\n' + s + '\n$$')
     .replace(/\\\[([\s\S]{1,6000}?)\\\]/g, (_, s) => '\n$$\n' + s + '\n$$\n')
     .replace(/\\\((.+?)\\\)/g, (_, s) => '$' + s + '$')
+}
+// Math delimiters in Markdown code spans are examples, not formulas. Only
+// a run of backticks of the same length closes the span.
+function proseMath(text) {
+  if (!text.includes('`')) return normalizeMath(text)
+  let start = 0, opener, result = ''
+  for (const run of text.matchAll(/`+/g)) {
+    if (!opener) opener = run
+    else if (opener[0] === run[0]) {
+      const end = run.index + run[0].length
+      result += normalizeMath(text.slice(start, opener.index)) + text.slice(opener.index, end)
+      start = end
+      opener = null
+    }
+  }
+  return result + normalizeMath(text.slice(start))
+}
+function Prose({ text }) {
+  const src = proseMath(text)
   if (src.length > 60000) return <pre>{text}</pre>
   if (src.split('\n').some((x) => x.split('|').length > 82 || /^(?:>\s*){25}/.test(x)))
     return <pre>{text}</pre>

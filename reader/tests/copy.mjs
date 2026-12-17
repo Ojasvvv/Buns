@@ -28,3 +28,16 @@ try {
 } finally {
   await browser.close()
 }
+
+const literal = String.raw`\(x + y\)`
+const inline = await browserPage([
+  { id: 'math', q: 'Show the notation', a: 'Write ' + '\x60' + literal + '\x60' + ' to render ' + literal + '.' },
+])
+try {
+  inline.page.setDefaultTimeout(3500)
+  await inline.page.locator('article .katex').waitFor()
+  assert.equal(await inline.page.locator('article code').innerText(), literal)
+  assert.deepEqual(inline.errors, [])
+} finally {
+  await inline.browser.close()
+}

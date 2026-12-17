@@ -132,3 +132,10 @@ for explanation in (
 assert "example.org/source" in worker.cited_answer("", sources)
 print("Search citations retain explanations about offline devices")
 assert "could not confirm" in worker.cited_answer("I cannot browse the web.", sources)
+
+for literal in ["<", "<a", "<th", "[", "[["]:
+    assert model_turn([literal], "")[-1] == literal, literal
+    assert model_turn([], literal)[-1] == literal, literal
+assert model_turn(["<think>still private"], "")[-1] == ""
+assert model_turn([], "[[images:incomplete")[-1] == ""
+assert model_turn(["    indented code"], "    indented code")[-1] == "    indented code"

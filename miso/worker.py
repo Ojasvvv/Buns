@@ -184,6 +184,9 @@ class Sink:
         if event_type == "tool.started":
             # Hermes settles only the last segment. Earlier public text belongs
             # to this turn too, even when the model calls several tools.
+            literal = self.public.finish()
+            if literal:
+                self.current.append(literal)
             if self.current:
                 self.previous.append("".join(self.current))
                 self.current.clear()
@@ -200,11 +203,9 @@ class Sink:
         )
         if not exit_code:
             self.request_images(public)
-            # A literal opening bracket is also a possible start of gallery
-            # metadata. At EOF there is no further delimiter to wait for.
-            if not answer and not public.end and public.prefix.strip() in ("[", "[["):
-                answer = public.prefix.strip()
-            answer = settle_segments(self.previous, "".join(self.current), answer)
+            answer = settle_segments(
+                self.previous, "".join(self.current) or self.public.finish(), answer or public.finish()
+            )
         self.final = dict(answer=answer, sid=session_id, code=exit_code)
         return exit_code
 
