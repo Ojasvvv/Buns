@@ -56,7 +56,32 @@ for prompt, expected in [
     ("explain spring tides", ""),
     ("look up tides without searching the web", ""),
     ("/web explain my private notes", ""),
+    ("/web search engines", "search engines"),
+    ("/web google maps", "google maps"),
     ("/web", ""),
 ]:
     assert live_lookup.intent(prompt) == expected, prompt
 print("Explicit web requests and opt-outs passed")
+
+
+async def empty_pages():
+    tools = Mock()
+    tools.web_extract_tool = AsyncMock(return_value='{"results":[]}')
+    tools.web_search_tool.return_value = json.dumps({"data": {"web": list(sources.values())}})
+    with (
+        patch.dict(sys.modules, {"tools.web_tools": tools}),
+        patch.object(live_lookup, "google", return_value=[{"url": "https://example.org/empty"}]),
+    ):
+        result = await live_lookup.fallback("public question", root)
+        assert result.get("engine") == "Hermes", result
+        assert result["docs"][0]["snippet"] == "verified link"
+        tools.web_search_tool.assert_called_once()
+        # A useful BrowserOS snippet should avoid the last lookup.
+        with patch.object(live_lookup, "google", return_value=list(sources.values())):
+            result = await live_lookup.fallback("public question", root)
+            assert result["engine"] == "Google"
+            tools.web_search_tool.assert_called_once()
+
+
+asyncio.run(empty_pages())
+print("Empty browser results fall through to Hermes, useful results stop the chain")

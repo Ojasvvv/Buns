@@ -69,17 +69,18 @@ def grounded_input(docs):
 def cited_answer(answer, docs):
     if not docs:
         return answer
-    if not answer.strip() or any(
-        x in answer.lower()
-        for x in (
-            "cannot browse",
-            "no access to real-time",
-            "cannot access the internet",
-            "don't have access to real-time",
-            "don't have browsing",
-            "cannot search the web",
-        )
-    ):
+    # Only replace a standalone disclaimer. A phrase inside a longer
+    # explanation may describe the subject of the question, not the assistant.
+    if answer.strip().casefold().rstrip(".!") in {
+        "",
+        "i cannot browse",
+        "i cannot browse the web",
+        "i cannot access the internet",
+        "i cannot search the web",
+        "i have no access to real-time data",
+        "i don't have access to real-time data",
+        "i don't have browsing access",
+    }:
         answer = (
             "I found these sources but could not confirm a direct answer from them."
         )

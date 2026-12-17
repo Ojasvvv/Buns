@@ -71,6 +71,13 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
     assert request(instance, "new")["turns"] == []
     assert not instance.state["sid"]
 
+    for source in ({"images": [uid]}, {"images": [], "selection": True}):
+        request(instance, "askRich", text="latest tide times", **source)
+        simulate(instance, [{"code": 0, "answer": "Example"}])
+        request(instance, "askRich", text="sources?", images=[])
+        assert not thread.call_args.kwargs["args"][0].get("previous")
+        simulate(instance, [{"code": 0, "answer": "Done"}])
+
     instance.state.update(ready=time.time() + 30)
     request(instance, "ask", text="fixture")
     instance.cancel = True

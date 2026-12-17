@@ -525,7 +525,9 @@ class Bridge(dbus.service.Object):
                     from live_lookup import intent
 
                     last = st["turns"][-1]
-                    req["previous"] = last.get("topic") or intent(last["q"])
+                    # Follow-up lookups must respect the previous turn's input source.
+                    if not (last.get("images") or last.get("selection") or last.get("screen")):
+                        req["previous"] = last.get("topic") or intent(last["q"])
                 if st["turns"] and st["turns"][-1].get("imageStatus") == "loading":
                     st["turns"][-1]["imageStatus"] = "superseded"
                 st["turns"].append(

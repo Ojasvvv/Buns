@@ -22,7 +22,8 @@ def intent(text,previous=''):
     if '\n' in text or '`' in text:return ''
     q=clean(text)
     explicit = EXPLICIT.search(q)
-    if q.lower().startswith('/web '):
+    command = q.lower().startswith('/web ')
+    if command:
         q = q[5:].strip()
     if re.search(r"(?i)\b(?:hello|hey|hi|how are you|good morning|good night|thank you|what day is it|what time is it|what is today.s date)\b",q) and not EXPLICIT.search(q):return ''
     if re.search(r"(?i)\b(?:do not|don't|dont|never|without|no|avoid)\b.{0,32}\b(?:search(?:ing)?|internet|online|brows(?:e|ing)|look(?:ing)? up|web|tools?)\b",q):return ''
@@ -48,7 +49,7 @@ def intent(text,previous=''):
     if not explicit and not role and not FRESH.search(q):return ''
     if role and not explicit and not re.search(r"(?i)\b(who|name|current|present|today|now|kaun|which|tell me)\b",q) and len(q.split())>5:return ''
     if not explicit and (q.lower().startswith(('explain ','define ','what is a ','what are the types of ')) and not role):return ''
-    if explicit:
+    if explicit and not command:
         q=clean(EXPLICIT.sub('',q))
         if not q:return previous if eligible(previous) else ''
     if not eligible(q, explicit=bool(explicit)):return ''
@@ -144,14 +145,16 @@ async def fallback(query,home):
     search=asyncio.create_task(asyncio.to_thread(google,query,home))
     await asyncio.sleep(0)
     from tools.web_tools import web_search_tool
-    try:hits=await search
-    except Exception:hits=[]
-    engine='Google'
-    if not hits:
-        engine='Hermes'
-        response=json.loads(await asyncio.to_thread(web_search_tool,query,limit=5))
-        hits=response.get('data',{}).get('web',[])
-    return await documents(hits, engine)
+    try:
+        hits = await search
+        if hits:
+            result = await documents(hits, "Google")
+            if result:
+                return result
+    except Exception:
+        pass
+    response = json.loads(await asyncio.to_thread(web_search_tool, query, limit=5))
+    return await documents(response.get("data", {}).get("web", []), "Hermes")
 
 
 async def documents(hits, engine):

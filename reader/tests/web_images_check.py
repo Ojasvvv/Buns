@@ -22,7 +22,12 @@ assert web.topic(request, "") == ""
 assert web.topic(request, "Gravity") == "Gravity"
 assert web.topic(request, "Solar eclipse") == "Solar eclipse"
 assert web.topic(dict(text="hello bun explain series parallel circuit"), "") == ""
+assert web.topic(dict(text="/web explain gravity"), "Gravity") == "Gravity"
+assert web.topic(dict(text=" /WEB  explain gravity"), "") == ""
 for question in [
+    "/web explain gravity without images",
+    "/web explain /tmp/notes",
+    "/web explain my notes",
     "Hi Bun, explain my password",
     "Hello Bun explain gravity without images",
     "no pictures please",

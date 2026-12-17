@@ -28,7 +28,10 @@ def topic(req, query):
     """Validate the model's proposed public title. Never derive one from the prompt."""
     if any(req.get(k) for k in ("selection", "screen", "images", "pid")):
         return ""
-    raw = req["text"]
+    # The command is not a path. Keep all checks on the actual message.
+    raw = re.sub(r"^\s*/web\s+", "", req["text"], count=1, flags=re.I)
+    if not raw.strip():
+        return ""
     if LOCAL.search(raw) or NO.search(raw) or OPT_OUT.search(raw) or "`" in raw:
         return ""
     if (

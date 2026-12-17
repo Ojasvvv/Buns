@@ -122,3 +122,13 @@ with patch.object(worker, "publish"):
 assert model_turn(["["], "[")[-1] == "["
 assert model_turn(["<think>hidden</think>["], "<think>hidden</think>[")[-1] == "["
 print("Partial settlements across multiple tools and literal bracket replies passed")
+
+sources = [{"url": "https://example.org/source"}]
+for explanation in (
+    "Offline readers cannot browse the web. They can still display saved pages.",
+    "The device has no access to real-time data. It synchronizes at night.",
+):
+    assert worker.cited_answer(explanation, sources).startswith(explanation)
+assert "example.org/source" in worker.cited_answer("", sources)
+print("Search citations retain explanations about offline devices")
+assert "could not confirm" in worker.cited_answer("I cannot browse the web.", sources)
