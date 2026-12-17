@@ -100,16 +100,16 @@ function App() {
     wake = useRef(null),
     revision = useRef(''),
     pending = useRef(false)
-  const { turns, busy, status, used, limit } = state,
+  const { turns, busy, status, used, limit, needsAnswer } = state,
     n = turns.length,
     // Stable IDs survive the bridge trimming the oldest turn. Legacy rows
     // without IDs still use their original numeric position.
     position = typeof selected === 'string' ? turns.findIndex(t => t.id === selected) : selected,
-    drafting = files.length > 0 && selected == null && !outgoing,
+    drafting = files.length > 0 && selected == null && !outgoing && !needsAnswer,
     i = drafting || outgoing ? n : position == null || position < 0 ? n - 1 : Math.min(n - 1, position),
     row = outgoing || turns[i],
     latest = i >= n - 1,
-    canAdvance = !outgoing && (i < n - 1 || (files.length > 0 && !drafting))
+    canAdvance = !outgoing && (i < n - 1 || (files.length > 0 && !drafting && !needsAnswer))
   const [systemTheme, setSystemTheme] = useState(null)
   const theme =
       mode || systemTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
@@ -239,7 +239,7 @@ function App() {
       }
       if (e.ctrlKey && e.key === 'o') {
         e.preventDefault()
-        if (lock || files.length >= 4) return
+        if (lock || needsAnswer || files.length >= 4) return
         picker.current.click()
       }
       if (e.key === 'Escape') {
@@ -284,6 +284,7 @@ function App() {
   }
   function attach(list) {
     if (!list.length || lock) return
+    if (needsAnswer) return warn('Answer the question from Hermes before attaching an image.')
     const entries = Array.from(list)
       .slice(0, 4 - files.length)
       .map((f) => ({ key: crypto.randomUUID(), file: f, name: f.name, progress: 0 }))
@@ -320,7 +321,9 @@ function App() {
     </div>
   )
   const ready = !lock && !busy && (
-    text.trim() === '/new' || ((text.trim() || files.length) && files.every((x) => x.id))
+    text.trim() === '/new' || (needsAnswer
+      ? !!text.trim()
+      : (text.trim() || files.length) && files.every((x) => x.id))
   )
   async function action(op, payload = '', clear = false) {
     if (pending.current) return
@@ -338,14 +341,15 @@ function App() {
         update(s)
         revision.current = s.rev || ''
       }
-      if (clear) {
+      const keepImages = !clear || (needsAnswer && op === 'askRich')
+      if (clear) edit('')
+      if (!keepImages) {
         reading.current.clear()
-        edit('')
         set([])
       }
-      // A retry uses the old question. Keep the independent draft reachable
-      // one step to the right without hiding the new reply behind it.
-      if (!clear && files.length && s.turns?.length && (op === 'askRich' || op === 'stop'))
+      // A retry or clarification uses no images from the independent draft.
+      // Keep the draft reachable without hiding the reply behind it.
+      if (keepImages && files.length && s.turns?.length && (op === 'askRich' || op === 'stop'))
         select(s.turns.at(-1).id || s.turns.length - 1)
       else select(null)
       ask(false)
@@ -392,7 +396,7 @@ function App() {
     }
     action(
       'askRich',
-      { text: text.trim() || 'Describe the attached images.', images: files.map((f) => f.id) },
+      { text: text.trim() || 'Describe the attached images.', images: needsAnswer ? [] : files.map((f) => f.id) },
       true,
     )
   }
@@ -442,7 +446,7 @@ function App() {
             style={{ '--used': (limit ? Math.min(100, (100 * used) / limit) : 0) + '%' }}
             title="Context used, including tools"
           >
-            {state.rotate
+            {state.rotate && !needsAnswer
               ? 'New session on next turn'
               : limit
                 ? ((used * 100) / limit).toFixed(1) + '% context'
@@ -491,8 +495,9 @@ function App() {
                   <Button
                     name="Retry as a new turn"
                     icon={RotateCcw}
-                    disabled={busy || lock}
+                    disabled={busy || lock || needsAnswer}
                     onClick={() => action('askRich', {
+                      retry: true,
                       text: row.q,
                       images: row.images || [],
                       selection: row.selection === true,
@@ -570,13 +575,15 @@ function App() {
             {files.length > 0 && !outgoing && (
               <>
                 {!drafting && tray}
-                <small>When you send, Hermes shares the images with your configured vision provider.</small>
+                <small>{needsAnswer
+                  ? 'Only your text will be sent. Images stay in this draft.'
+                  : 'When you send, Hermes shares the images with your configured vision provider.'}</small>
               </>
             )}
             <div className="composeRow">
               <Button
                 name="Attach images (Ctrl+O)"
-                disabled={files.length >= 4 || lock}
+                disabled={files.length >= 4 || lock || needsAnswer}
                 icon={Paperclip}
                 onClick={() => picker.current.click()}
               />
@@ -605,7 +612,7 @@ function App() {
                     send()
                   }
                 }}
-                placeholder={row ? 'Ask a follow-up…' : 'Ask Bun…'}
+                placeholder={needsAnswer ? 'Answer Hermes…' : row ? 'Ask a follow-up…' : 'Ask Bun…'}
               />
               <Button
                 className="primary"

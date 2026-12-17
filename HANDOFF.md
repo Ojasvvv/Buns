@@ -31,6 +31,7 @@ Updated 18 December 2026 for Fedora KDE Plasma 6 on Wayland. The GitHub project 
 - [reader/src/main.jsx](reader/src/main.jsx) connects the transport, applies snapshots and deltas, and owns the composer, history and theme. [stream.mjs](reader/src/stream.mjs) and [render.jsx](reader/src/render.jsx) handle incremental display. Stable component identity matters for focus, selections, expanded content and charts.
 - [bridge.py](miso/bridge.py) owns session D-Bus name `io.github.miso.KRunner`, path `/Miso`, interface matching the bus name. Request handles operations including askRich, QuickAsk collects explicit input, NextState waits on a revision. Only the KRunner and KWin bus owners are accepted. A direct shell D-Bus call is not a valid end-to-end test.
 - The bridge keeps a waiting Python worker and replenishes it. [runtime.py](miso/runtime.py) uses the local Hermes launcher under `~/.hermes/hermes-agent` with HERMES_HOME scoped to daily. [worker.py](miso/worker.py) checks profile identity, creates or resumes a Hermes session, sends the prompt and streams newline-delimited JSON to the bridge. Keep diagnostics off stdout. [formatting.py](miso/formatting.py) filters public text.
+- When Hermes asks a question, the bridge saves its prompt ID and sends the reader only a `needsAnswer` flag. The reader holds draft images while you answer in text. The worker uses `clarify.respond` and follows the original admission for its answer. A second `prompt.submit` would create another task. A stale or ambiguous question should leave Hermes untouched.
 - Private state is in `~/.hermes/profiles/daily/miso-session.json`. The bridge retains up to 60 turns, separate from the Hermes session. It schedules rollover at 65% of reported context and carries short excerpts from the last two successful turns. Context includes prompts and tools. Legacy Groq and Cloudflare branches remain in the code. They are not the current model choice. Never clear state as a routine deployment step.
 
 ## Model, search and inputs
@@ -84,6 +85,12 @@ git status -sb
 ```
 
 The browser harness uses a test WebChannel and uses Playwright’s matching Chromium shell. Set BUN_TEST_CHROMIUM to an absolute executable path to override it. Check tests/shots.mjs if discovery fails. Run individual scripts from reader, for example `node tests/stability.mjs`. Python tests cover media, quick inputs and voice with fixtures. They do not record the real microphone.
+
+For the optional gateway replay, set `HERMES_PYTHON` to the Python interpreter in your installed Hermes environment. The test exercises the real Hermes chat view and image staging with a temporary profile and an in-memory transport. It makes no model or gateway requests.
+
+```bash
+PYTHONPATH="$HOME/.hermes/hermes-agent" "$HERMES_PYTHON" reader/tests/hermes_replay.py
+```
 
 The clean checkout passed all 13 reader scripts and eight Python checks. A nested KDE session exercised KRunner with the real bridge and a synthetic worker. The installed Overview panel, bridge and research skill differ from this checkout. Regenerate both QML targets and review the differences before deploying. Recheck physical shortcuts, native focus, provider timing and microphone release separately.
 

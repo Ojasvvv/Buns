@@ -146,3 +146,13 @@ assert "Search results" not in worker.cited_answer("[Page](https://example.org/s
 assert "Search results" not in worker.cited_answer("See https://example.org/source.", sources)
 odd_url = "https://example.org/data)1"
 assert "(<" + odd_url + ">)" in worker.cited_answer("Found.", [{"url": odd_url}])
+
+assert worker.usage_counts({"last_prompt_tokens": "unknown"}, {"context_tokens": 1024, "context_length": 4096}) == (1024, 4096)
+assert worker.usage_counts(None, {"context_length": [], "context_tokens": -1}) == (0, 0)
+assert worker.lookup_kind([None, {"role": "assistant", "tool_calls": [None, 1, {"function": "invalid"}]}]) == "none"
+batch = {"function": {"name": "tool_call", "arguments": {"calls": [None, {"name": "web_extract"}]}}}
+assistant = {"role": "assistant", "tool_calls": [batch]}
+assert worker.lookup_kind([assistant]) == "read"
+assert worker.lookup_kind([assistant, {"role": "user"}]) == "none"
+assert worker.lookup_kind({}, ["web_search"]) == "search"
+print("Optional counters and current-turn tool summaries passed")

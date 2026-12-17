@@ -34,6 +34,7 @@ export async function browserPage(turns, opts = {}) {
                     res = payload === data.rev ? { unchanged: true, busy: data.busy } : data
                   if (op === 'askRich') {
                     window.lastAsk = payload
+                    data.needsAnswer = false
                     data.turns.push({
                       q: payload.text,
                       a: '',
@@ -52,6 +53,7 @@ export async function browserPage(turns, opts = {}) {
                   }
                   if (op === 'new') {
                     data.turns = []
+                    data.needsAnswer = false
                     data.rev++
                     res = data
                   }

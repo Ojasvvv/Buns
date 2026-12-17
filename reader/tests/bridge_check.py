@@ -99,6 +99,11 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
 
     # Clarifications belong to the session in which Hermes requested them.
     instance.state.update(sid="existing", pid="question-id", rotate=True)
+    public = json.loads(instance.chat_state(""))
+    assert public.get("needsAnswer") and "pid" not in public
+    for payload in ({"retry": True}, {"selection": True}, {"screen": True}):
+        assert "notice" in request(instance, "askRich", text="Old question", images=[], **payload)
+        assert instance.state["pid"] == "question-id"
     with patch.object(bridge, "switching_to_cloudflare", return_value=False):
         request(instance, "askRich", text="The second option", images=[])
     follow = thread.call_args.kwargs["args"][0]

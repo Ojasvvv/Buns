@@ -43,7 +43,7 @@ for (const source of ['selection', 'screen']) {
     await page.getByRole('button', { name: 'Retry as a new turn' }).click()
     await page.waitForFunction(() => data.busy)
     assert.deepEqual(await page.evaluate(() => lastAsk), {
-      text: 'Explain this', images: [], screen: source === 'screen', selection: source === 'selection'
+      text: 'Explain this', retry: true, images: [], screen: source === 'screen', selection: source === 'selection'
     })
     assert.deepEqual(errors, [])
   } finally {
@@ -72,4 +72,29 @@ try {
   assert.deepEqual(commands.errors, [])
 } finally {
   await commands.browser.close()
+}
+
+const clarification = await browserPage([{ id: 'one', q: 'Explain', a: 'Checking' }])
+try {
+  const p = clarification.page
+  p.setDefaultTimeout(4000)
+  await p.locator('.question').waitFor()
+  await p.locator('input[type=file]').setInputFiles('tests/code0.png')
+  await p.locator('.draftPreview img').waitFor()
+  await p.evaluate(() => {
+    data.turns[0].a = 'Which tide?'
+    data.needsAnswer = true
+    data.rev++
+  })
+  await p.getByText('Which tide?', { exact: true }).waitFor()
+  assert.ok(await p.getByRole('button', { name: 'Retry as a new turn' }).isDisabled())
+  assert.ok(await p.getByRole('button', { name: 'Attach images (Ctrl+O)' }).isDisabled())
+  await p.locator('textarea').fill('High')
+  await p.locator('textarea').press('Enter')
+  await p.waitForFunction(() => data.busy)
+  assert.deepEqual(await p.evaluate(() => lastAsk), { text: 'High', images: [] })
+  assert.equal(await p.locator('.tray img').count(), 1)
+  assert.deepEqual(clarification.errors, [])
+} finally {
+  await clarification.browser.close()
 }

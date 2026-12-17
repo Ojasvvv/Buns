@@ -121,6 +121,12 @@ def load_state(path):
     return state
 
 
+def public_state(state):
+    result = {k: v for k, v in state.items() if k not in ("sid", "pid")}
+    result["needsAnswer"] = bool(state.get("pid"))
+    return result
+
+
 def gallery_answer(row):
     if row.get("gallery"):
         return "Related images"
@@ -369,13 +375,14 @@ class Bridge(dbus.service.Object):
                     st["status"],
                     st["busy"],
                     st["used"],
+                    bool(st["pid"]),
                     self.save_failed,
                 )
             )
         )
         if rev == text:
             return None if wait and st["busy"] else json.dumps(dict(unchanged=True, busy=st["busy"]))
-        result = {k: v for k, v in st.items() if k not in ("sid", "pid")}
+        result = public_state(st)
         if last.get("id") and self.reported == (text, last["id"]):
             result.pop("turns")
             answer = last.get("a") or ""
@@ -494,7 +501,7 @@ class Bridge(dbus.service.Object):
                     screen = data.get("screen") is True
                     if not isinstance(images, list) or len(images) > media.MAX_COUNT:
                         raise ValueError()
-                    if images and st["pid"]:
+                    if st["pid"] and (images or selection or screen or data.get("retry")):
                         return json.dumps(
                             {
                                 "notice": "Answer the pending clarification with text first."
@@ -601,7 +608,7 @@ class Bridge(dbus.service.Object):
                 GLib.timeout_add(280, display)
                 return '{"ok":true}'
             return json.dumps(
-                {k: v for k, v in st.items() if k not in ("sid", "pid")},
+                public_state(st),
                 ensure_ascii=False,
             )
 
