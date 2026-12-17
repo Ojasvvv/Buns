@@ -238,15 +238,34 @@ function readable(text) {
     const d = JSON.parse(text.slice(0, 120000))
     if (!d || typeof d !== 'object') return {}
     const title = clip(d.title)
-    const body = [d.text, d.caption, d.body, d.description].map(clip).find(Boolean)
+    const body = [d.text, d.caption, d.body, d.description, d.explanation, d.alt].map(clip).find(Boolean)
     const list = [d.parts, d.nodes, d.items, d.steps, d.events, d.entities].find(Array.isArray) || []
     const items = list
       .slice(0, 32)
-      .map((x) => [clip(x?.label) || clip(x?.name), clip(x?.note) || clip(x?.text) || clip(x?.description)])
+      .map((x) => [clip(x?.label) || clip(x?.name) || clip(x?.tex), clip(x?.why) || clip(x?.note) || clip(x?.text) || clip(x?.description)])
       .filter(([a, b]) => a || b)
     return { title, body, items }
   } catch {
-    return {}
+    // Recover only complete, individually decodable strings. Never interpret
+    // partial data as executable markup, diagram instructions or a valid block.
+    let title = ''
+    const items = []
+    const field = /(?:^|[{,])\s*"(title|why|caption|text|body|description|note|explanation|alt|label|name)"\s*:\s*("(?:[^"\\]|\\.)*")/g
+    for (const [, key, literal] of text.slice(0, 120000).matchAll(field)) {
+      let value
+      try {
+        value = clip(JSON.parse(literal))
+      } catch {
+        continue
+      }
+      if (!value) continue
+      if (key === 'title' && !title) title = value
+      else if (key === 'label' || key === 'name') items.push([value, ''])
+      else if (items.length && !items.at(-1)[1]) items.at(-1)[1] = value
+      else items.push(['', value])
+      if (items.length === 40) break
+    }
+    return { title, items }
   }
 }
 export function Fallback({ text = '', issue }) {
@@ -266,7 +285,8 @@ export function Fallback({ text = '', issue }) {
           ))}
         </dl>
       )}
-      <Inspector kind="source" label={body || items.length ? 'Original source' : 'View unrendered content'}>
+      {!issue && !body && !items.length && <p>This part was incomplete or could not be displayed.</p>}
+      <Inspector kind="source" label="Original source">
         <CopyButton text={text} name="Copy source" />
         <pre>{text.slice(0, 120000)}</pre>
       </Inspector>

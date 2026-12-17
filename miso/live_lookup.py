@@ -118,11 +118,29 @@ def compact(s,size):
     s=re.sub(r'<[^>]{1,300}>|https?://\S+',' ',s)
     return ' '.join(s.split())[:size]
 
+def plan_search(query):
+    import runpy
+    path = Path(__file__).resolve().parent / "bun-web-research/plan_search.py"
+    return runpy.run_path(str(path))["lookup"](query)
+
+
 async def fetch(query,home):
+    try:
+        hits = await asyncio.to_thread(plan_search, query)
+        if hits:
+            result = await documents(hits, "Alibaba")
+            if result:
+                return result
+    except Exception:
+        pass
+    return await fallback(query, home)
+
+
+async def fallback(query,home):
     # BrowserOS and the Hermes extraction tools can initialize independently.
     search=asyncio.create_task(asyncio.to_thread(google,query,home))
     await asyncio.sleep(0)
-    from tools.web_tools import web_search_tool,web_extract_tool
+    from tools.web_tools import web_search_tool
     try:hits=await search
     except Exception:hits=[]
     engine='Google'
@@ -130,11 +148,16 @@ async def fetch(query,home):
         engine='Hermes'
         response=json.loads(await asyncio.to_thread(web_search_tool,query,limit=5))
         hits=response.get('data',{}).get('web',[])
+    return await documents(hits, engine)
+
+
+async def documents(hits, engine):
+    from tools.web_tools import web_extract_tool
     selected={}
     def rank(x):
         host=urlsplit(x['url']).hostname or ''
         return 0 if re.search(r'\.(gov|gov\.\w+|gob\.\w+|nic\.in|int)$',host) else 1
-    for item in sorted([x for x in hits if safe(x.get('url',''))],key=rank):
+    for item in sorted([x for x in hits if safe(x.get('url',''))],key=lambda x: (not x.get("description"), rank(x))):
         url=item['url']
         host=urlsplit(url).hostname.removeprefix('www.')
         if host in selected:continue
@@ -142,6 +165,8 @@ async def fetch(query,home):
         if len(selected)>=3:break
     docs=list(selected.values())
     if not docs:return {}
+    if engine == "Alibaba" and any(d["snippet"] for d in docs):
+        return dict(engine=engine,docs=[d for d in docs if d["snippet"]])
     try:
         pages=json.loads(await asyncio.wait_for(web_extract_tool([d['url'] for d in docs[:2]],char_limit=3700),timeout=10))
         for page in pages.get('results',[]):
@@ -150,7 +175,8 @@ async def fetch(query,home):
             for d in docs:
                 if d['url']==page.get('url'):d['excerpt']=content
     except Exception:pass
-    return {'engine':engine,'docs':[d for d in docs if d.get('snippet') or d.get('excerpt')]}
+    docs = [d for d in docs if d.get('snippet') or d.get('excerpt')]
+    return {'engine':engine,'docs':docs} if docs else {}
 
 if __name__=='__main__':
     from hermes_constants import get_hermes_home

@@ -134,10 +134,22 @@ class Sink:
     def __init__(self):
         self.public = formatting["PublicText"]()
         self.writing = False
+        self.previous = []
+        self.current = []
+        self.requested_images = False
+
+    def request_images(self, public):
+        if public.image_query and not self.requested_images:
+            self.requested_images = True
+            publish(image_query=public.image_query)
 
     def on_text_delta(self, text):
         text = self.public.feed(text)
+        self.request_images(self.public)
         if text:
+            if not self.current and self.previous:
+                publish(delta="\n\n")
+            self.current.append(text)
             if not self.writing:
                 publish(status="Writing reply", delta=text)
                 self.writing = True
@@ -145,22 +157,31 @@ class Sink:
                 publish(delta=text)
 
     def on_tool_progress(self, event_type, name, *args, **kw):
-        self.writing = False
         if event_type == "tool.started":
+            # Hermes settles only the last segment. Earlier public text belongs
+            # to this turn too, even when the model calls several tools.
+            if self.current:
+                self.previous.append("".join(self.current))
+                self.current.clear()
+            self.writing = False
             self.public = formatting["PublicText"]()
-        publish(
-            status=(
-                "Using " + name.replace("_", " ")
-                if event_type == "tool.started"
-                else "Preparing reply"
-            ),
-            clear=event_type == "tool.started",
-        )
+            publish(status="Using " + (name or "tool").replace("_", " "))
+        elif not self.writing:
+            publish(status="Continuing reply" if self.previous else "Preparing reply")
 
     def emit_result(self, data, session_id, exit_code):
-        answer = formatting["PublicText"]().feed(
+        public = formatting["PublicText"]()
+        answer = public.feed(
             data.get("final_response") or data.get("error") or ""
         )
+        if not exit_code:
+            self.request_images(public)
+            streamed = "".join(self.current)
+            if streamed.startswith(answer) or streamed.endswith(answer):
+                answer = streamed
+            prefix = "\n\n".join(self.previous)
+            if prefix and not answer.startswith(prefix):
+                answer = prefix + ("\n\n" + answer if answer else "")
         self.final = dict(answer=answer, sid=session_id, code=exit_code)
         return exit_code
 
@@ -294,7 +315,14 @@ async def main():
         if docs:
             publish(status="Checking sources")
         # Introduce the reader instructions once, including in chats predating this version.
-        marker = "Bun illustrated protocol v1"
+        guidance = (ROOT / "capabilities.txt").read_text()
+        marker = guidance.splitlines()[0]
+        if not images and not req.get("selection") and not req.get("screen") and not req.get("pid"):
+            text = (
+                "Match their tone. For brief replies, give one accurate point and stop. Avoid assumptions and canned sympathy. Use Markdown, including pipe tables. "
+                "Use bun JSON only for necessary interaction. Reserve visuals for requests or "
+                "difficult concepts. For a public gallery only, lead with [[images:topic]].\nUser request:\n" + text
+            )
         if not any(
             marker in str(m.get("content", ""))
             for m in snap.get("messages", [])
@@ -312,7 +340,7 @@ async def main():
                 "You are Bun in KDE KRunner. Standing instructions for this chat. "
                 + research
                 + "\n"
-                + (ROOT / "capabilities.txt").read_text()
+                + guidance
                 + req.get("carry", "")
                 + "\nUser: "
                 + text

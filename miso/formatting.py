@@ -5,6 +5,7 @@ class PublicText:
         self.prefix = ""
         self.end = None
         self.visible = False
+        self.image_query = None
 
     def feed(self, delta):
         if self.visible:
@@ -21,6 +22,20 @@ class PublicText:
             start = self.prefix.lstrip()
             if not start:
                 return ""
+            # A gallery request is metadata only at the start of a segment.
+            # Wait for split delimiters without buffering ordinary answers.
+            marker = "[[images:"
+            if self.image_query is None:
+                if marker.startswith(start.lower()):
+                    return ""
+                if start.lower().startswith(marker):
+                    query, end, rest = start[len(marker):].partition("]]")
+                    if end and "\n" not in query:
+                        self.image_query = query.strip()
+                        self.prefix = rest
+                        continue
+                    if "\n" not in query and len(query) <= 120:
+                        return ""
             for tag in ("analysis", "think", "thinking", "reasoning"):
                 opener = "<" + tag + ">"
                 if opener.startswith(start.lower()) and len(start) < len(opener):

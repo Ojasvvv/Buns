@@ -77,6 +77,14 @@ def handoff(turns):
     )
 
 
+def gallery_answer(row):
+    if row.get("gallery"):
+        return "Related images"
+    if row.get("imageStatus") == "loading":
+        return ""
+    return "No images were available for this request."
+
+
 class Bridge(dbus.service.Object):
     def __init__(self, bus):
         self.bus = bus
@@ -107,6 +115,9 @@ class Bridge(dbus.service.Object):
                     if t.get("continued") and "reason" not in t:
                         t["reason"] = "provider"
                         break
+            for turn in self.state["turns"]:
+                if turn.get("imageStatus") == "loading":
+                    turn["imageStatus"] = "unavailable"
             if self.state["busy"]:
                 self.state.update(busy=False, status="Disconnected")
                 self.state["turns"][-1].update(
@@ -230,6 +241,7 @@ class Bridge(dbus.service.Object):
         try:
             val = json.loads(text)
             saved = {i for t in self.state["turns"] for i in t.get("images", [])}
+            saved.update(item["id"] for t in self.state["turns"] for item in t.get("gallery", []))
             if op == "discard":
                 for uid in self.drafts - saved:
                     media.location(uid).unlink(missing_ok=True)
@@ -314,6 +326,8 @@ class Bridge(dbus.service.Object):
                     len(st["turns"]),
                     last.get("id"),
                     last.get("a"),
+                    bool(last.get("gallery")),
+                    last.get("imageStatus"),
                     st["status"],
                     st["busy"],
                     st["used"],
@@ -495,6 +509,8 @@ class Bridge(dbus.service.Object):
 
                     last = st["turns"][-1]
                     req["previous"] = last.get("topic") or intent(last["q"])
+                if st["turns"] and st["turns"][-1].get("imageStatus") == "loading":
+                    st["turns"][-1]["imageStatus"] = "superseded"
                 st["turns"].append(
                     dict(
                         q=text,
@@ -518,11 +534,37 @@ class Bridge(dbus.service.Object):
                 ensure_ascii=False,
             )
 
+    def find_images(self, req, row, query):
+        # Only the current turn may receive a late result. Never block the worker.
+        try:
+            import web_images
+            subject = web_images.topic(req, query)
+            pictures = web_images.search(subject) if subject else []
+        except Exception:
+            pictures = []
+        with self.lock:
+            turns = self.state["turns"]
+            if (not turns or turns[-1] is not row or self.cancel
+                    or row.get("error") or self.state["pid"]):
+                return
+            if pictures:
+                row["gallery"] = pictures
+                row.pop("imageStatus", None)
+            else:
+                row["imageStatus"] = "unavailable"
+            if not self.state["busy"] and not row.get("a"):
+                row["a"] = gallery_answer(row)
+                row.pop("imageStatus", None)
+            self.notify_change()
+            if not self.state["busy"]:
+                self.save()
+
     def run(self, req):
         s = self.state
         row = s["turns"][-1]
         result = None
         question = ""
+        requested_images = False
         try:
             until = time.monotonic() + min(60, s.get("ready", 0) - time.time())
             while True:
@@ -555,6 +597,12 @@ class Bridge(dbus.service.Object):
                 if not isinstance(msg, dict):
                     continue
                 with self.lock:
+                    if msg.get("image_query") and not requested_images and not self.cancel:
+                        requested_images = True
+                        row["imageStatus"] = "loading"
+                        threading.Thread(
+                            target=self.find_images, args=(req, row, msg["image_query"]), daemon=True
+                        ).start()
                     if "sid" in msg:
                         s.update(sid=msg["sid"], rotate=False)
                         if msg.get("model"):
@@ -562,8 +610,6 @@ class Bridge(dbus.service.Object):
                             self.save()
                     if "status" in msg:
                         s["status"] = msg["status"]
-                    if msg.get("clear"):
-                        row["a"] = ""
                     if msg.get("question"):
                         s["pid"] = msg["pid"]
                         question = msg["question"]
@@ -582,15 +628,24 @@ class Bridge(dbus.service.Object):
                     code=1,
                     answer="Gateway disconnected. Check Hermes before repeating this task.",
                 )
+                partial = row["a"]
                 if question:
                     row.update(a=question)
                 elif self.cancel or result["code"] == 130:
                     row.update(a="Stopped.", error=True)
                 else:
                     row.update(
-                        a=result["answer"] or row["a"] or "No answer returned.",
+                        a=result["answer"] or row["a"] or (
+                            gallery_answer(row) if requested_images and not result["code"]
+                            else "No answer returned."
+                        ),
                         error=bool(result["code"]),
                     )
+                if row.get("imageStatus") == "unavailable" and not (result["answer"] or partial):
+                    row.pop("imageStatus", None)
+                if row.get("error") or question:
+                    row.pop("gallery", None)
+                    row.pop("imageStatus", None)
                 if not row.get("error") and result.get("lookup"):
                     row["lookup"] = result["lookup"]
                     if result.get("topic"):
@@ -608,6 +663,8 @@ class Bridge(dbus.service.Object):
                     "too large" in row["a"].lower() or "413" in row["a"]
                 ):
                     s["rotate"] = True
+                if (row.get("error") or question) and partial and not row["a"].startswith(partial):
+                    row["a"] = partial + "\n\n" + row["a"]
                 s.update(status="", busy=False)
                 self.notify_change()
                 self.save()

@@ -1,0 +1,206 @@
+1
+00:00:00,000 --> 00:00:01,628
+This test just failed.
+
+2
+00:00:02,148 --> 00:00:05,181
+I asked for the first latency of at
+least 27 milliseconds.
+
+3
+00:00:05,608 --> 00:00:07,143
+Python gave me eighteen.
+
+4
+00:00:07,570 --> 00:00:10,777
+Here's how I'd debug it with Bun, right
+inside KDE.
+
+5
+00:00:10,971 --> 00:00:13,598
+Alt + Space opens KRunner over my
+terminal.
+
+6
+00:00:13,688 --> 00:00:15,513
+Click Ask Bun about screen.
+
+7
+00:00:15,708 --> 00:00:16,860
+The panel hides.
+
+8
+00:00:16,904 --> 00:00:19,097
+Spectacle captures the current monitor
+once,
+
+9
+00:00:19,098 --> 00:00:21,399
+and Bun sends that screenshot with the
+question.
+
+10
+00:00:21,594 --> 00:00:22,978
+I've shortened the waits here.
+
+11
+00:00:23,312 --> 00:00:25,033
+F11 expands the answer.
+
+12
+00:00:25,170 --> 00:00:26,775
+There's the failed assertion.
+
+13
+00:00:27,295 --> 00:00:28,377
+Look at line nine.
+
+14
+00:00:28,513 --> 00:00:30,722
+We're mixing two different rules for the
+upper bound.
+
+15
+00:00:31,149 --> 00:00:32,359
+Now I'm in KWrite.
+
+16
+00:00:32,786 --> 00:00:35,412
+In a fresh chat, I can share just the
+function.
+
+17
+00:00:35,839 --> 00:00:40,289
+Highlight it, open KRunner, and choose
+Ask Bun about text.
+
+18
+00:00:40,716 --> 00:00:42,983
+That reads the Wayland primary
+selection.
+
+19
+00:00:43,410 --> 00:00:45,374
+The test data stays out of the prompt.
+
+20
+00:00:45,708 --> 00:00:48,254
+I'll give Bun those five numbers and ask
+for a trace.
+
+21
+00:00:48,680 --> 00:00:49,821
+See the first row?
+
+22
+00:00:50,341 --> 00:00:52,851
+We found 27, then threw it away.
+
+23
+00:00:53,278 --> 00:00:56,253
+In the corrected version, the midpoint
+stays a candidate.
+
+24
+00:00:56,680 --> 00:00:59,109
+Let's remove minus one, save, and rerun.
+
+25
+00:00:59,304 --> 00:01:00,023
+27!
+
+26
+00:01:00,024 --> 00:01:01,106
+The test passes.
+
+27
+00:01:01,533 --> 00:01:04,763
+Two question marks and Enter bring back
+the conversation.
+
+28
+00:01:04,784 --> 00:01:06,992
+Browse previous answers, or copy one.
+
+29
+00:01:07,082 --> 00:01:09,012
+Escape returns to desktop search.
+
+30
+00:01:09,103 --> 00:01:10,592
+Enter would launch Konsole.
+
+31
+00:01:10,636 --> 00:01:12,867
+Alt + Enter sends a question to Bun
+instead.
+
+32
+00:01:13,201 --> 00:01:15,816
+Here's an interactive quiz about that
+exact bug.
+
+33
+00:01:16,243 --> 00:01:18,521
+I'll choose the second option and reveal
+the answer.
+
+34
+00:01:18,948 --> 00:01:20,750
+/new starts a fresh chat.
+
+35
+00:01:21,270 --> 00:01:23,839
+Let's search the web for Python's
+built-in equivalent.
+
+36
+00:01:24,033 --> 00:01:26,346
+There's the documentation for
+bisect_left.
+
+37
+00:01:26,800 --> 00:01:29,090
+And for hardware, ask for photos.
+
+38
+00:01:29,517 --> 00:01:32,666
+Bun searches the web for images while
+you read the explanation.
+
+39
+00:01:33,093 --> 00:01:35,127
+Click a thumbnail for a closer look.
+
+40
+00:01:36,099 --> 00:01:38,459
+Underneath, QML controls the panel.
+
+41
+00:01:38,886 --> 00:01:41,802
+A Python bridge checks requests on the
+desktop bus.
+
+42
+00:01:42,229 --> 00:01:43,981
+The Hermes Gateway manages the model
+
+43
+00:01:43,982 --> 00:01:46,632
+session, so follow-ups keep their
+context.
+
+44
+00:01:47,059 --> 00:01:49,988
+React renders the streaming reply,
+tables and quizzes.
+
+45
+00:01:50,183 --> 00:01:52,902
+Back in Python, bisect_left returns
+index two.
+
+46
+00:01:53,329 --> 00:01:56,048
+And our conversation is still one
+shortcut away.

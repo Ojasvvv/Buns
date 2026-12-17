@@ -126,9 +126,28 @@ export function valid(d) {
     )
   return true
 }
+// Only normalize quoted TeX values in math blocks. Keep JSON escaping in
+// prose and code untouched, including literal examples of this protocol.
+function mathFields(raw) {
+  if (!/"type"\s*:\s*"(?:math|equation_derivation)"/.test(raw)) return raw
+  return raw.replace(
+    /([{,]\s*)"tex(?:"\s*(?::\s*)?|\s+)"((?:[^"\\]|\\.)*)"/g,
+    (_, before, value) => {
+      const tex = value.replace(/\\+/g, (run, i) => {
+        const next = i + run.length
+        if (run.length !== 1 && run.length !== 3) return run
+        if (!/[a-zA-Z]/.test(value.charAt(next)) || /^u[0-9a-f]{4}/i.test(value.slice(next, next + 5))) return run
+        return '\\\\'
+      })
+      return before + '"tex":"' + tex + '"'
+    },
+  )
+}
+
 export function decode(raw) {
   if (raw.length > 120000) return null
   try {
+    raw = mathFields(raw)
     const closing = []
     let quote = false,
       escape = false
@@ -158,6 +177,12 @@ export function decode(raw) {
           repairs++
         }
         if (closing.pop() !== c) return null
+        // Ignore one redundant object closer only after a complete root.
+        // The resulting object still has to pass every schema and semantic check.
+        if (!closing.length && c === '}' && /^\s*}\s*$/.test(raw.slice(i + 1))) {
+          raw = raw.slice(0, i + 1)
+          break
+        }
         if (!closing.length && figure && /^\s*\]\s*}\s*$/.test(raw.slice(i + 1))) {
           raw = raw.slice(0, i + 1)
           repairs++
@@ -283,6 +308,16 @@ export function parser() {
           issue: 'Large answer. Use Copy answer to get the complete source.',
         },
       ]
+    // Recover an unfenced leading Bun math line without consuming later prose.
+    // Explicit JSON code examples still go through the ordinary code renderer.
+    if (/^\s*\{\s*"v"\s*:\s*1\s*,\s*"type"\s*:\s*"(math|equation_derivation)"/.test(raw)) {
+      const newline = raw.indexOf('\n', raw.indexOf('{'))
+      const line = newline < 0 ? raw : raw.slice(0, newline)
+      if (line.length <= 120000 && (line.trimEnd().endsWith('}') || newline < 0)) {
+        if (live && !line.trimEnd().endsWith('}')) return [{ key: 0, type: 'pending' }]
+        raw = '```bun\n' + line + '\n```' + raw.slice(line.length)
+      }
+    }
     raw = boundaries(raw, live)
     if (!raw.startsWith(last)) {
       cursor = 0

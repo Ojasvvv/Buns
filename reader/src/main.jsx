@@ -348,7 +348,7 @@ function App() {
       return
     }
     if (text.trim() === '/new') {
-      ask(true)
+      action('new', '', true)
       return
     }
     action(
@@ -463,20 +463,41 @@ function App() {
               {row.images?.length > 0 && (
                 <div className="gallery">
                   {row.images.map((id, k) => (
-                    <button key={k} onClick={() => open(k)}>
+                    <button key={k} onClick={() => open({ id, title: `Attachment ${k + 1}` })}>
                       <Photo id={id} thumb alt={'Attachment ' + (k + 1)} />
                     </button>
                   ))}
                 </div>
               )}
               {row.error && <small className="error">Check for completed actions before retrying.</small>}
-              <Guard data={row.a}>
-                <Answer row={row} identity={identity} live={busy && latest} />
-              </Guard>
               {row.a && (
                 <div className="replyActions">
                   <CopyButton text={row.a} name="Copy answer" showName />
                 </div>
+              )}
+              {(row.a || (busy && latest)) && <Guard data={row.a}>
+                <Answer row={row} identity={identity} live={busy && latest} />
+              </Guard>}
+              {row.imageStatus === 'loading' && <small role="status">Searching for images…</small>}
+              {row.imageStatus === 'superseded' && <small>Image search ended when the next turn started.</small>}
+              {row.imageStatus === 'unavailable' && row.a && (
+                <small role="status">Related images unavailable.</small>
+              )}
+              {row.gallery?.length > 0 && (
+                <section className="webImages" aria-label="Related images">
+                  {row.gallery.map((picture) => (
+                    <figure key={picture.id}>
+                      <button onClick={() => open(picture)} aria-label={`Enlarge ${picture.title}`}>
+                        <Photo thumb id={picture.id} alt={picture.title} />
+                      </button>
+                      <figcaption>
+                        <a href={picture.source} title={picture.caption || picture.title}>
+                          {picture.caption || picture.title}
+                        </a>
+                      </figcaption>
+                    </figure>
+                  ))}
+                </section>
               )}
             </article>
           ) : (
@@ -541,7 +562,12 @@ function App() {
                   }
                 }}
                 onKeyDownCapture={(e) => {
-                  if (e.key === 'Enter' && text.trim() === '/stop' && busy) {
+                  if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || !busy) return
+                  if (text.trim() === '/new') {
+                    e.preventDefault()
+                    warn('Stop the current reply or wait for it to finish, then press Enter to start a new chat.')
+                  }
+                  if (text.trim() === '/stop') {
                     e.preventDefault()
                     e.stopPropagation()
                     edit('')
@@ -569,10 +595,11 @@ function App() {
         {zoom != null && (
           <dialog ref={gallery} onClose={() => open(null)}>
             <div className="tools">
-              <strong>Attachment {zoom + 1}</strong>
+              {zoom.source ? <a href={zoom.source}>{zoom.site || 'Wikimedia Commons'} ↗</a> : <strong>{zoom.title}</strong>}
               <Button name="Close" icon={X} onClick={() => open(null)} />
             </div>
-            <Photo id={row?.images?.[zoom]} alt={'Image ' + (zoom + 1)} />
+            <Photo id={zoom.id} alt={zoom.title} />
+            {zoom.caption && <p className="imageCaption">{zoom.caption}</p>}
           </dialog>
         )}
       </div>

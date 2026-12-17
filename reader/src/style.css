@@ -204,7 +204,7 @@ footer,
 main {
   flex: 1;
   overflow: auto;
-  scroll-padding-top: 20px;
+  scroll-padding-top: 44px;
 }
 article,
 footer,
@@ -279,7 +279,7 @@ nav button {
     float: left;
     margin-left: -235px;
     position: sticky;
-    top: 24px;
+    top: 44px;
     width: 205px;
     max-height: 65vh;
     overflow: auto;
@@ -2071,7 +2071,13 @@ dialog .partControls {
 
 .replyActions {
   display: flex;
-  margin: 10px 0 0 -7px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 3px 0;
+  margin: 0 0 8px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
 }
 .replyActions button {
   color: var(--muted);
@@ -2087,4 +2093,50 @@ dialog .partControls {
 .replyActions svg {
   width: 15px;
   height: 15px;
+}
+
+.webImages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+  gap: 14px;
+  margin: 20px 0 12px;
+}
+.webImages figure {
+  margin: 0;
+  min-width: 0;
+  max-width: 320px;
+}
+.webImages button {
+  width: 100%;
+  height: clamp(105px, 20vw, 158px);
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: white;
+  cursor: zoom-in;
+}
+.webImages button:hover {
+  border-color: var(--accent);
+}
+.webImages img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.webImages a {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  margin-top: 6px;
+  font: 13px/1.45 'Noto Sans', sans-serif;
+}
+.webImages a:hover {
+  color: var(--accent);
+}
+.imageCaption {
+  margin: 12px 18px;
+  font-size: 14px;
 }

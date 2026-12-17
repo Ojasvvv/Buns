@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict'
+import { browserPage } from './host.mjs'
+
+const answer = 'A long reply. '.repeat(700)
+const { browser, page, errors } = await browserPage([{ id: 'one', q: 'Question', a: answer }],
+  { viewport: { width: 520, height: 420 } })
+try {
+  page.setDefaultTimeout(3500)
+  const input = page.locator('textarea')
+  const copy = page.getByRole('button', { name: 'Copy answer', exact: true })
+  await copy.waitFor()
+  const visible = await copy.evaluate(b => b.getBoundingClientRect().bottom < document.querySelector('footer').getBoundingClientRect().top)
+  await page.locator('main').evaluate(el => el.scrollTop = el.scrollHeight / 2)
+  assert.ok(await copy.evaluate(b => b.getBoundingClientRect().top >= document.querySelector('main').getBoundingClientRect().top - 1))
+  await copy.click()
+  assert.equal(await page.evaluate(() => copied), answer)
+  await input.fill('/new')
+  await input.press('Enter')
+  await page.locator('.empty').waitFor()
+  const sent = await page.evaluate(() => ops.filter(o => ['new', 'askRich'].includes(o)))
+  assert.deepEqual({visible, sent}, {visible: true, sent: ['new']})
+  assert.equal(await input.inputValue(), '')
+  assert.equal(await input.evaluate(el => el === document.activeElement), true)
+  await input.fill('Next question')
+  await input.press('Enter')
+  await page.waitForFunction(() => data.busy)
+  assert.equal(await page.evaluate(() => data.turns.length), 1)
+  assert.deepEqual(errors, [])
+  console.log('Visible output copy and in-dialog /new passed')
+} finally {
+  await browser.close()
+}

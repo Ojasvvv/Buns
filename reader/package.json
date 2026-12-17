@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node tests/inline.mjs && node tests/suite.mjs && node tests/replay.mjs && node tests/presentation.mjs && node tests/ink.mjs && node tests/adaptive.mjs && node tests/stability.mjs && node tests/draft.mjs && node tests/warm.mjs && node tests/copy.mjs",
+    "test": "node tests/inline.mjs && node tests/suite.mjs && node tests/replay.mjs && node tests/presentation.mjs && node tests/ink.mjs && node tests/adaptive.mjs && node tests/stability.mjs && node tests/draft.mjs && node tests/warm.mjs && node tests/copy.mjs && node tests/gallery.mjs && node tests/dialog.mjs && node tests/derivation.mjs",
     "build": "node build.mjs"
   },
   "keywords": [],

@@ -1,0 +1,107 @@
+"""Replay gateway events without connecting to Hermes."""
+
+import sys
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "miso"))
+with patch.dict(
+    sys.modules,
+    {
+        "hermes_constants": Mock(),
+        "hermes_cli.gateway_client": Mock(),
+        "hermes_cli.gateway_chat_view": Mock(GatewayChatView=object),
+    },
+):
+    import worker
+
+
+def replay(before, after, final):
+    visible = ""
+
+    def publish(**message):
+        nonlocal visible
+        if message.get("clear"):
+            visible = ""
+        visible += message.get("delta", "")
+
+    with patch.object(worker, "publish", publish):
+        sink = worker.Sink()
+        sink.on_text_delta(before)
+        sink.on_tool_progress("tool.started", "web_search")
+        sink.on_tool_progress("tool.completed", "web_search")
+        assert visible == before, repr(visible)
+        sink.on_text_delta("<think>hidden</think>" + after)
+        assert visible == before + "\n\n" + after
+        sink.emit_result({"final_response": final}, "fixture", 0)
+        return sink.final["answer"]
+
+
+assert replay("Part one.", "Part two.", "Part two.") == "Part one.\n\nPart two."
+assert replay("First", "Second", "First\n\nSecond") == "First\n\nSecond"
+assert replay("First", "Second paragraph", "Second") == "First\n\nSecond paragraph"
+print("Tool boundaries, duplicate settlement and truncated final passed")
+
+import bridge
+import threading
+import time
+
+
+def interrupted(cancel):
+    app = bridge.Bridge.__new__(bridge.Bridge)
+    row = dict(q="Example", a="")
+    app.state = dict(bridge.fresh(), busy=True, turns=[row])
+    app.lock = threading.RLock()
+    app.worker_lock = threading.Lock()
+    app.cancel = False
+    app.seen = time.monotonic()
+    app.save = app.notify_change = app.prepare_worker = Mock()
+    app.spare = Mock()
+    app.spare.poll.return_value = None
+
+    def events():
+        yield '{"delta":"Keep this paragraph."}'
+        app.cancel = cancel
+
+    app.spare.stdout = events()
+    with patch.object(threading, "Thread"):
+        app.run(dict(text="Example"))
+    assert not app.state["busy"] and row["error"]
+    assert row["a"].startswith("Keep this paragraph."), row["a"]
+    return row["a"]
+
+
+assert "Stopped" in interrupted(True)
+assert "disconnected" in interrupted(False)
+print("Interrupted and disconnected turns retained partial output")
+
+
+def model_turn(parts, final):
+    events = []
+    with patch.object(worker, "publish", lambda **event: events.append(event)):
+        sink = worker.Sink()
+        for part in parts:
+            sink.on_text_delta(part)
+        sink.emit_result({"final_response": final}, "fixture", 0)
+    return (
+        [e["image_query"] for e in events if "image_query" in e],
+        "".join(e.get("delta", "") for e in events),
+        sink.final["answer"],
+    )
+
+
+request = "[[images:Series and parallel circuits]]\n"
+answer = "A series circuit has a single path."
+assert model_turn(
+    list("<think>hidden</think>" + request + answer), request + answer
+) == (["Series and parallel circuits"], answer, answer)
+assert model_turn([], request + answer) == (
+    ["Series and parallel circuits"],
+    "",
+    answer,
+)
+assert model_turn(list(answer), answer) == ([], answer, answer)
+assert model_turn(["Hello!"], "Hello!") == ([], "Hello!", "Hello!")
+print(
+    "Model-selected image requests, split tokens, final-only and ordinary replies passed"
+)

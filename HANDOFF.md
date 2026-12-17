@@ -42,13 +42,25 @@ Inspect only relevant non-secret fields in the local profile. Use `hermes --prof
 - [quick.py](miso/quick.py) uses wl-paste for primary text and Spectacle for current-monitor capture. Screen capture uses a private temporary bitmap and skips PNG compression. [media.py](miso/media.py) validates dimensions, normalizes orientation and transparency, resizes to 1800 pixels on the longest side and stores hash-addressed JPEGs under daily/bun-media. Regular uploads accept up to four images at 8 MiB each. A private screenshot can be larger before encoding. The 24 megapixel guard still applies.
 - ImageTurn stages JPEGs in the Hermes image cache and attaches them to prompt.submit. Temporary staged copies are removed after admission. History assets persist. Reading image means the local gateway acknowledged submission. Writing reply starts with visible text. Provider processing can still take seconds. A previous synthetic screen took 55.6 seconds with duplicate analysis. Direct image tests took 16–20 seconds total, with a warmed deployed worker reporting local admission at 0.10 seconds excluding capture. A one-word image test took 7.5 seconds. These are individual observations, not guarantees.
 - [voice.py](miso/voice.py) records mono 16 kHz PCM with parec, checks for speech and calls Handy's local file transcription with a temporary WAV. Check pactl, the active microphone, Handy's downloaded model, key release, the bridge's repeat debounce and the QML timeout if stuck. No clipboard round trip is needed.
-- [live_lookup.py](miso/live_lookup.py) detects eligible public factual questions and some follow-ups. It tries Google in a dedicated BrowserOS tab through the configured loopback MCP endpoint, then Hermes web search, and attempts page extraction. A failed mandatory lookup returns a Google link. Image, selection and clarification turns skip this automatic detection. It is heuristic. Check the pinned [research skill](miso/bun-web-research/SKILL.md) against `~/.hermes/profiles/daily/skills/bun-web-research/SKILL.md`. Do not send private passages to search.
+- [live_lookup.py](miso/live_lookup.py) detects eligible public factual questions and some follow-ups. It first calls the daily research skill’s plan_search.py using Alibaba web_search. Search summaries are model-generated and matched to tool-returned URLs. BrowserOS and Hermes remain fallbacks. A failed mandatory lookup returns a Google link. Image, selection and clarification turns skip this automatic detection. It is heuristic. Check the pinned [research skill](miso/bun-web-research/SKILL.md) against `~/.hermes/profiles/daily/skills/bun-web-research/SKILL.md`. Do not send private passages to search.
+
+- The model can start a reply with `[[images:TOPIC]]` as described in capabilities.txt. formatting.py strips this prefix from streamed and completed text. worker.py emits one image_query event per turn. Only that event triggers [web_images.py](miso/web_images.py) in a bridge thread. It invokes plan_search.py for web_search_image, validates public HTTPS downloads with urllib3 and Pillow, then falls back to Wikimedia if necessary. Install bun-web-research/plan_search.py under both the live directory and the daily skill folder, and sync SKILL.md to the latter. The main chat remains on Chat Completions. The bridge publishes gallery IDs, captions and source links on the current turn. Keep gallery IDs out of the user attachment list. Deploy web_images.py, bridge.py, worker.py, formatting.py and capabilities.txt together. Run tests/web_images_check.py and tests/gallery.mjs from reader for offline coverage.
+
+## Writing skills
+
+The daily profile has four optional writing skills under skills/creative. The normal reply uses the short voice guidance in capabilities.txt. Full skills are available for editing on demand. Keep only SKILL.md, licenses and referenced Markdown files when updating. Check the bundled Hermes copy of humanizer after upgrades.
+
+| Skill | Source revision |
+| --- | --- |
+| humanizer 5.0.0 | [blader/humanizer](https://github.com/blader/humanizer/tree/a7d8ee075f06e624024beac0d4485b179a5e16ab) |
+| stop-slop | [hardikpandya/stop-slop](https://github.com/hardikpandya/stop-slop/tree/8da1f030185bdfe8471220585162991eaeb970e9) |
+| use-conversational-language and explain-in-simple-language | [eai-org/agent-toolkit](https://github.com/eai-org/agent-toolkit/tree/44a76bd623cf59fd6fd09cba70467e746a104841/skills) |
 
 ## Rendering contract
 
 The local React frontend renders ordinary Markdown plus fenced bun JSON, protocol v1 with 36 types at this revision. The model supplies data. Never execute model HTML, JavaScript or JSX. Keep the local WebEngine restrictions, external link handling, schema validation and readable fallback for invalid blocks. Keep simple replies lightweight. Preserve formatted math, highlighted code, interactive quizzes and diagrams.
 
-Start at [capabilities.txt](miso/capabilities.txt), [protocol.mjs](reader/src/protocol.mjs), [knowledge.mjs](reader/src/knowledge.mjs) and the render registry. The worker injects guidance once per chat using a marker. Test prompt changes in a fresh conversation or deliberately version the marker in both places. Update validation, component, prompt and representative positive and negative tests together. The build regenerates [protocol-v1.json](reader/protocol-v1.json). Semantic checks still live in code.
+Start at [capabilities.txt](miso/capabilities.txt), [protocol.mjs](reader/src/protocol.mjs), [knowledge.mjs](reader/src/knowledge.mjs) and the render registry. The worker uses the first line of capabilities.txt as the revision marker. New replies default to Markdown, with only quiz, chart, diagram and illustration in the authoring instructions. All older types remain supported. Test prompt changes in a fresh conversation or deliberately version the first line. Update validation, component, prompt and representative positive and negative tests together. The build regenerates [protocol-v1.json](reader/protocol-v1.json). Semantic checks still live in code.
 
 Knowledge.jsx, Illustration.jsx, Network.jsx, Heatmap.jsx, chart.jsx and diagram.jsx implement specialized views. Check narrow widths, light and dark mode, keyboard interaction and partial streams. Avoid remounting the whole answer on every token. Factual accuracy and visual overlap still require human checks.
 
@@ -68,14 +80,14 @@ test -f miso/Bun.jpeg || cp "$live/Bun.jpeg" miso/Bun.jpeg
   npm run build
   npm test
 )
-for check in reader/tests/*_check.py; do python3 "$check"; done
+for check in reader/tests/*_check.py; do PYTHONPATH="$PWD/miso" python3 "$check"; done
 git diff --check
 git status -sb
 ```
 
 The browser harness uses a test WebChannel and discovers the first chromium_headless_shell directory under ~/.cache/ms-playwright. Check tests/shots.mjs if discovery fails. Run individual scripts from reader, for example `node tests/stability.mjs`. Python tests cover media, quick inputs and voice with fixtures. They do not record the real microphone.
 
-At handoff, npm run build, all ten npm test scripts and the three Python checks passed with existing dependencies. A staged QML regeneration matched live Milou files, Overview.qml and MisoResults.qml. **The installed Overview panel/MisoPanel.qml differs from the generated one.** Review the diff and test in nested KDE before updating it. The live KRunner panel matches. No live desktop changes were made for this handoff. Browser tests cannot verify physical shortcuts, KWin behavior, native focus, provider latency or microphone release.
+At handoff, npm run build, all thirteen npm test scripts and the six Python checks passed with existing dependencies. A staged QML regeneration matched live Milou files, Overview.qml and MisoResults.qml. **The installed Overview panel/MisoPanel.qml differs from the generated one.** Review the diff and test in nested KDE before updating it. The live KRunner panel matches. No live desktop changes were made for this handoff. Browser tests cannot verify physical shortcuts, KWin behavior, native focus, provider latency or microphone release.
 
 ## Host layout and safe updates
 
