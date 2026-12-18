@@ -82,6 +82,7 @@ function App() {
     [outgoing, sending] = useState(null),
     [selected, select] = useState(null),
     [text, edit] = useState(''),
+    [submitOnReady, queueSubmit] = useState(false),
     [files, set] = useState([]),
     [notice, warn] = useState(''),
     [drag, over] = useState(false),
@@ -139,6 +140,7 @@ function App() {
         try {
           const draft = await host('ready')
           if (draft.text !== undefined) edit(draft.text)
+          if (draft.submit) queueSubmit(true)
           if (draft.response?.notice) warn(draft.response.notice)
           else if (draft.response?.turns) {
             epoch.current++
@@ -400,6 +402,11 @@ function App() {
       true,
     )
   }
+  useEffect(() => {
+    if (!submitOnReady) return
+    queueSubmit(false)
+    send()
+  }, [submitOnReady])
   return (
     <Theme.Provider value={theme}>
       <div

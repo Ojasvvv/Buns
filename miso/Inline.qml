@@ -43,13 +43,15 @@ WebEngineView {
             readonly property int session: view.presenting ? view.serial : 0
             function reveal(token, response){
                 if(!session || !token.startsWith(session+"/"))return
-                const draft=(panel.draftPreview || panel.draftText) ? {text:panel.draftText, response:response} : {}
+                const draft=(panel.draftPreview || panel.draftText) ?
+                    {text:panel.draftText, response:response, submit:panel.submitOnReady} : {}
                 result(token,JSON.stringify(draft))
                 view.loaded=true
                 panel.draftPreview=""
                 panel.draftImage=""
                 panel.draftText=""
                 panel.earlySend=null
+                panel.submitOnReady=false
                 view.focusChat()
             }
             function request(token:string, op:string, payload:string) {

@@ -92,7 +92,7 @@ For the optional gateway replay, set `HERMES_PYTHON` to the Python interpreter i
 PYTHONPATH="$HOME/.hermes/hermes-agent" "$HERMES_PYTHON" reader/tests/hermes_replay.py
 ```
 
-The clean checkout passed all 13 reader scripts and eight Python checks. A nested KDE session exercised KRunner with the real bridge and a synthetic worker. The installed Overview panel, bridge and research skill differ from this checkout. Regenerate both QML targets and review the differences before deploying. Recheck physical shortcuts, native focus, provider timing and microphone release separately.
+The clean checkout passed all 13 reader scripts and nine Python checks. A nested KDE session exercised KRunner with the real bridge and a synthetic worker. The installed Overview panel, bridge and research skill differ from this checkout. Regenerate both QML targets and review the differences before deploying. Recheck physical shortcuts, native focus, provider timing and microphone release separately.
 
 ## Host layout and safe updates
 

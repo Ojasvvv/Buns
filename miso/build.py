@@ -110,6 +110,11 @@ for hot,d in [(True,ov),(False,out)]:
 ''')
     s=patch(s,'    function runCurrentIndex(event) {','''    function runCurrentIndex(event) {
 
+        if (miso && miso.queuePaste()) {
+            queuedQuestion=""
+            runAutomatically=false
+            return
+        }
         if (miso && queryString.trim() && (forceChat || (event && (event.modifiers & Qt.AltModifier)))) {
             askMiso(queryString)
             return

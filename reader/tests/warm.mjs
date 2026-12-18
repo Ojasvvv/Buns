@@ -24,7 +24,10 @@ try {
           const state = { rev: '1', turns: [{ id: 'q', q: 'Turn ' + api.session, a: 'Hello' }], theme: 'dark' }
           if (api.session === 2) window.late = () => reply(token, JSON.stringify(state))
           else reply(token, JSON.stringify(state))
-        } else reply(token, '{}')
+        } else if (op === 'ready' && api.session === 4) {
+          reply(token, JSON.stringify({ text: '/new', submit: true }))
+        } else if (op === 'new') reply(token, JSON.stringify({ turns: [] }))
+        else reply(token, '{}')
       },
     }
     window.show = id => { api.session = id; change() }
@@ -50,6 +53,10 @@ try {
   await page.evaluate(() => { show(0); show(3); late() })
   await page.getByText('Turn 3').waitFor()
   assert.equal(await page.locator('textarea').inputValue(), '')
+  await page.evaluate(() => show(4))
+  await page.waitForFunction(() => requests.some(([, op]) => op === 'new'))
+  assert.deepEqual(await page.evaluate(() => requests.filter(([, op]) =>
+    op === 'new' || op === 'askRich').map(([, op]) => op)), ['new'])
   assert.deepEqual(errors, [])
   console.log('Warm renderer stays idle while hidden and ignores expired responses')
 } finally {

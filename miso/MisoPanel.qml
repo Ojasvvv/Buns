@@ -20,6 +20,8 @@ FocusScope {
     property string anchor: ""
     property string draftPreview: ""
     property var earlySend: null
+    property bool submitOnReady: false
+    property var queuedPaste: null
     readonly property color paper: K.Theme.backgroundColor.hslLightness<0.5 ? "#191715" : "#fffaf1"
     property string draftImage: ""
     property string draftText: ""
@@ -81,11 +83,37 @@ FocusScope {
             })
         })
     }
+    function queuePaste() {
+        if(!pasting || !field)return false
+        queuedPaste=field.text
+        return true
+    }
+    function cancelPaste() {
+        if(!pasting)return
+        generation++
+        queuedPaste=null
+        pasting=false
+        service("discard","null",()=>{})
+    }
+    function submitDraft() {
+        if(earlySend || submitOnReady || !draftImage)return
+        startupInput.readOnly=true
+        const text=draftText.trim()
+        // Let the reader interpret slash commands, even during a cold start.
+        if(text.startsWith("/")){submitOnReady=true;return}
+        const payload={text:text || "Describe the attached images.", images:[draftImage]}
+        earlySend=new Promise(resolve=>service("askRich",JSON.stringify(payload),resolve))
+    }
     function pasteImage() {
-        if (overview || chatting || pasting || !field)return
+        if (overview || chatting || pasting || collecting || !field)return
+        const current=generation
+        queuedPaste=null
         pasting=true
         service("pasteImage","null",raw=>{
-            if(chatting || !field || !panel.Window.window?.visible){pasting=false;return}
+            if(current!==generation)return
+            if(chatting || !field || !panel.Window.window?.visible){cancelPaste();return}
+            const send=queuedPaste===field.text
+            queuedPaste=null
             const result=JSON.parse(raw)
             if(!result.id){
                 pasting=false
@@ -99,6 +127,7 @@ FocusScope {
             earlySend=null
             startupInput.text=draftText
             open("??")
+            if(send)submitDraft()
             startupInput.forceActiveFocus()
             startupInput.cursorPosition=startupInput.length
             pasting=false
@@ -106,7 +135,17 @@ FocusScope {
     }
     Timer { id:pasteNotice; interval:3000; onTriggered:if(!panel.chatting)panel.problem="" }
     function interceptPaste(event) {
-        if(chatting || overview || !field || event.key!==Qt.Key_V)return
+        if(chatting || overview || !field)return
+        if(pasting && event.key===Qt.Key_Escape){
+            cancelPaste()
+            event.accepted=true
+            return
+        }
+        if(pasting && (event.key===Qt.Key_Return || event.key===Qt.Key_Enter)){
+            event.accepted=queuePaste()
+            return
+        }
+        if(event.key!==Qt.Key_V)return
         const mods=event.modifiers
         if(listening && (mods & Qt.ControlModifier)){event.accepted=true;return}
         if(mods===(Qt.ControlModifier|Qt.ShiftModifier) || (mods===Qt.ControlModifier && !field.canPaste)){
@@ -182,7 +221,12 @@ FocusScope {
     }
     Connections {
         target:panel.Window.window
-        function onVisibleChanged(){if(!panel.Window.window?.visible)panel.endVoice()}
+        function onVisibleChanged(){
+            if(!panel.Window.window?.visible){
+                panel.endVoice()
+                panel.cancelPaste()
+            }
+        }
     }
     function checkHandoff() {
         if(overview || !field)return
@@ -190,6 +234,7 @@ FocusScope {
             const token=field.text.slice(3)
             service("claimVoice",token,raw=>{
                 if(!JSON.parse(raw).ok || !field || field.text!=="?? "+token)return
+                cancelPaste()
                 chatting=false
                 field.text=""
                 problem=""
@@ -243,7 +288,7 @@ FocusScope {
         chatting=false
         if(field)field.forceActiveFocus()
     }
-    onChattingChanged: if(!chatting){generation++;earlySend=null;ready=false;expanded=false;problem="";draftImage="";draftPreview="";draftText="";if(!overview)service("discard","null",()=>{})}
+    onChattingChanged: if(!chatting){generation++;earlySend=null;submitOnReady=false;ready=false;expanded=false;problem="";draftImage="";draftPreview="";draftText="";if(!overview)service("discard","null",()=>{})}
     Keys.onEscapePressed: leave()
     Loader {
         id:web
@@ -272,12 +317,7 @@ FocusScope {
             anchors { left:parent.left; right:parent.right; bottom:parent.bottom; margins:panel.pad }
             placeholderText: "Ask about this image…"
             onTextEdited: panel.draftText=text
-            onAccepted: {
-                if(panel.earlySend || !panel.draftImage || text.trim()==="/new")return
-                readOnly=true
-                const payload={text:text.trim() || "Describe the attached images.", images:[panel.draftImage]}
-                panel.earlySend=new Promise(resolve=>panel.service("askRich",JSON.stringify(payload),resolve))
-            }
+            onAccepted: panel.submitDraft()
             onVisibleChanged: if(!visible){ readOnly=false; clear() }
         }
     }
@@ -367,7 +407,7 @@ FocusScope {
         visible: panel.askVisible
         highlighted: panel.defaultAsk
         focusPolicy: Qt.NoFocus
-        onClicked: panel.open(panel.field.text.replace(/^\?\s+/,""))
+        onClicked: if(!panel.queuePaste())panel.open(panel.field.text.replace(/^\?\s+/,""))
         contentItem: RowLayout {
             spacing: panel.pad
             K.Avatar { name:"Bun"; source:Qt.resolvedUrl("Bun.jpeg"); sourceSize:Qt.size(96,96); Layout.preferredWidth:panel.unit*1.65;Layout.preferredHeight:panel.unit*1.65 }
